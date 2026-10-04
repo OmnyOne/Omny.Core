@@ -1,0 +1,6 @@
+<Solution>
+    <Project Path="Omny.Core/Omny.Core.csproj" />
+    <Project Path="Omny.Core.AspNet/Omny.Core.AspNet.csproj" />
+    <Project Path="Omny.Core.Events.Abstractions/Omny.Core.Events.Abstractions.csproj" />
+    <Project Path="Omny.Core.Web.Abstractions/Omny.Core.Web.Abstractions.csproj" />
+</Solution>
