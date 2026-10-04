@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../Omny.Core.Web.Abstractions/Omny.Core.Web.Abstractions.csproj" />
+  </ItemGroup>
+
 </Project>

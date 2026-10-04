@@ -6,4 +6,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Omny.Core/Omny.Core.csproj" />
+    <ProjectReference Include="../Omny.Core.Web.Abstractions/Omny.Core.Web.Abstractions.csproj" />
+  </ItemGroup>
+
 </Project>
