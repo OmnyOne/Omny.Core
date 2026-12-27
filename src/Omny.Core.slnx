@@ -4,7 +4,20 @@
     <Project Path="Omny.Core.Events.Abstractions/Omny.Core.Events.Abstractions.csproj" />
     <Project Path="Omny.Core.Web.Abstractions/Omny.Core.Web.Abstractions.csproj" />
     <Project Path="Omny.Core.Routing/Omny.Core.Routing.csproj" />
-    <Project Path="Omny.Core.WebAssembly/Omny.Core.WebAssembly.csproj" />
-    <Project Path="Omny.Core.Samples.WebAssembly/Omny.Core.Samples.WebAssembly.csproj" />
     <Project Path="../tests/Omny.Core.Routing.Tests/Omny.Core.Routing.Tests.csproj" />
+  <Project Path="Omny.Core.SharpFlare/Omny.Core.SharpFlare.csproj" />
+  <Project Path="Omny.Core.Aspire/Omny.Core.Aspire.csproj" />
+  <Project Path="Omny.Core.Gateway/Omny.Core.Gateway.csproj" />
+  <Project Path="Omny.Core.Generators/Omny.Core.Generators.csproj" />
+  <Project Path="Omny.Core.Postgres/Omny.Core.Postgres.csproj" />
+  <Project Path="Omny.Core.Sql.Abstractions/Omny.Core.Sql.Abstractions.csproj" />
+  <Project Path="Omny.Core.Sql.Dapper/Omny.Core.Sql.Dapper.csproj" />
+  <Project Path="Omny.Core.Tenancy/Omny.Core.Tenancy.csproj" />
+  <Folder Name="/Samples/">
+    <Project Path="../samples/Api/Omny.Sample.Api.csproj" />
+    <Project Path="../samples/ApiHost/Omny.Sample.ApiHost.csproj" />
+    <Project Path="../samples/AppHost/Omny.Sample.AppHost.csproj" />
+    <Project Path="../samples/QueryCompiler/Omny.Sample.QueryCompiler.csproj" />
+    <Project Path="../samples/Blazor/Omny.Sample.Blazor.csproj" />
+  </Folder>
 </Solution>

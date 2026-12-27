@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Omny.Core.Web;
@@ -10,6 +11,8 @@ namespace Omny.Core.AspNet;
 /// </summary>
 public sealed class AspNetApiMapper(IEndpointRouteBuilder endpoints) : IApiMapper
 {
+    [RequiresUnreferencedCode("Legacy binding discovers endpoint parameters at runtime. Use MapOmnyApis with generated registrations.")]
+    [RequiresDynamicCode("Legacy binding creates request delegates at runtime. Use MapOmnyApis with generated registrations.")]
     public void Map(Delegate handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
@@ -40,7 +43,9 @@ public sealed class AspNetApiMapper(IEndpointRouteBuilder endpoints) : IApiMappe
                 .Select(ToAspNetMethod)
                 .ToArray();
 
+#pragma warning disable RDG002 // This compatibility entry point accepts an arbitrary runtime delegate.
             var route = endpoints.MapMethods(attribute.Route, methods, handler);
+#pragma warning restore RDG002
             if (attribute.RequireAuthorization)
             {
                 route.RequireAuthorization();

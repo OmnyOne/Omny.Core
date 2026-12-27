@@ -1,6 +1,0 @@
-{
-  "name": "omny-core-api",
-  "main": "dist/worker.js",
-  "compatibility_date": "2026-10-01",
-  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }]
-}

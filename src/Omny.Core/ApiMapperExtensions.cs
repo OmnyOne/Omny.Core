@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
 using Omny.Core.Web;
@@ -14,6 +15,8 @@ public static class ApiMapperExtensions
     /// Maps every method on <paramref name="api"/> decorated with
     /// <see cref="WebApiAttribute"/>.
     /// </summary>
+    [RequiresUnreferencedCode("Legacy API discovery inspects handler methods at runtime. Use generated Omny endpoint registration.")]
+    [RequiresDynamicCode("Legacy API discovery creates delegate types at runtime. Use generated Omny endpoint registration.")]
     public static void Map(this IApiMapper mapper, object api)
     {
         ArgumentNullException.ThrowIfNull(mapper);
@@ -50,6 +53,7 @@ public static class ApiMapperExtensions
         }
     }
 
+    [RequiresDynamicCode("Creates a delegate type from the method signature at runtime.")]
     private static Delegate CreateHandler(MethodInfo method, object? target)
     {
         var delegateSignature = method.GetParameters()

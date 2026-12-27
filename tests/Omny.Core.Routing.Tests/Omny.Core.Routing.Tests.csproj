@@ -6,6 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Omny.Core.WebAssembly/Omny.Core.WebAssembly.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Routing/Omny.Core.Routing.csproj" />
   </ItemGroup>
 </Project>

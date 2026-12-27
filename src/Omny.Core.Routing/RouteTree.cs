@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http;
 using Omny.Core.Web;
@@ -64,6 +65,8 @@ public sealed class RouteTree : IApiMapper
             foreach (var verb in verbs) node.Endpoints.Add(verb, endpoint);
     }
 
+    [RequiresUnreferencedCode("Legacy handler binding inspects endpoint metadata at runtime.")]
+    [RequiresDynamicCode("Legacy handler binding may use runtime JSON serialization.")]
     public void Map(Delegate handler)
     {
         ArgumentNullException.ThrowIfNull(handler);

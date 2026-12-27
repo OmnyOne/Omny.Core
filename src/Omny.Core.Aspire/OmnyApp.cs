@@ -1,0 +1,262 @@
+using System.Text.Json;
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Npgsql;
+
+namespace Omny.Core.Aspire;
+
+public enum TestDbNameApproach { ConfiguredName, Test_Prefix_Then_Per_Run_Guid }
+public enum CacheType { None, DynamoDB, Redis }
+
+public sealed class PostgresOptions
+{
+    public string DbName { get; set; } = "app";
+    public TestDbNameApproach TestDbNameApproach { get; set; }
+    public string? MigrationProject { get; set; }
+    public string? ScriptsDirectory { get; set; }
+}
+
+public sealed class CacheOptions
+{
+    public CacheType PersistentCache { get; set; }
+    public CacheType TemporaryCache { get; set; }
+}
+
+public sealed class WebApplicationOptions
+{
+    public bool IsFrontend { get; set; }
+    public string? HealthPath { get; set; }
+    public IDictionary<string, string> Environment { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+}
+
+public static class OmnyAppExtensions
+{
+    public static OmnyApp AddOmnyApp(this IDistributedApplicationBuilder builder) => new(builder);
+}
+
+public sealed class OmnyApp(IDistributedApplicationBuilder builder)
+{
+    private readonly List<Application> applications = [];
+    private PostgresOptions? postgres;
+    private CacheOptions? cache;
+    private IResourceBuilder<IResourceWithConnectionString>? externalUri;
+
+    public OmnyApp WithCSharpWebApplication(string name, string[] patterns, string projectPath,
+        Action<WebApplicationOptions>? configure = null)
+    {
+        var options = Configure(configure);
+        var app = builder.AddProject(name, ProjectPath(projectPath), project => project.ExcludeLaunchProfile = true);
+        if (builder.ExecutionContext.IsRunMode)
+            app.WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development");
+        var endpoint = app.WithHttpEndpoint(name: "http", env: "ASPNETCORE_HTTP_PORTS").GetEndpoint("http");
+        AddApplication(name, patterns, options, endpoint, app,
+            (database, environment) => app.WithReference(database, "omny-db").WithEnvironment(environment, database),
+            migration => app.WaitForCompletion(migration));
+        return this;
+    }
+
+    public OmnyApp WithTypeScriptWebApplication(string name, string[] patterns, string directory,
+        Action<WebApplicationOptions>? configure = null)
+    {
+        var options = Configure(configure);
+        var app = builder.AddExecutable(name, "npm", ProjectPath(directory), "run", "dev");
+        var endpoint = app.WithHttpEndpoint(name: "http", env: "PORT").GetEndpoint("http");
+        AddApplication(name, patterns, options, endpoint, app,
+            (database, _) =>
+            {
+                if (database.Resource is PostgresDatabaseResource managed)
+                    app.WithEnvironment("OMNY_DATABASE_URL", managed.UriExpression);
+                else
+                    app.WithEnvironment("OMNY_DATABASE_URL", externalUri
+                        ?? throw new InvalidOperationException("TypeScript with external PostgreSQL requires OMNY_POSTGRES_EXTERNAL_URL."));
+            },
+            migration => app.WaitForCompletion(migration));
+        return this;
+    }
+
+    public OmnyApp WithPostgresOptions(Action<PostgresOptions> configure)
+    {
+        postgres = new();
+        configure(postgres);
+        return this;
+    }
+
+    public OmnyApp WithCacheOptions(Action<CacheOptions> configure)
+    {
+        cache = new();
+        configure(cache);
+        return this;
+    }
+
+    public IResourceBuilder<ProjectResource> WithGateway(string gatewayProject, int? port = null, string name = "stack-ready")
+    {
+        var routes = OrderedRoutes();
+        var gateway = builder.AddProject(name, ProjectPath(gatewayProject), options => options.ExcludeLaunchProfile = true)
+            .WithHttpEndpoint(port: port, name: "http", env: "ASPNETCORE_HTTP_PORTS")
+            .WithExternalHttpEndpoints()
+            .WithHttpHealthCheck("/_omny/ready", statusCode: 204, endpointName: "http");
+        for (var i = 0; i < applications.Count; i++)
+        {
+            var app = applications[i];
+            gateway.WithEnvironment($"Omny__Origins__{i}__Name", app.Name)
+                .WithEnvironment($"Omny__Origins__{i}__Url", app.Endpoint)
+                .WithEnvironment($"Omny__Origins__{i}__HealthPath", app.HealthPath);
+            app.AddGatewayWait(gateway);
+        }
+        for (var i = 0; i < routes.Length; i++)
+        {
+            gateway.WithEnvironment($"Omny__Routes__{i}__Origin", routes[i].Origin)
+                .WithEnvironment($"Omny__Routes__{i}__Pattern", routes[i].Pattern);
+        }
+        ConfigurePostgres();
+        ConfigureCaches(gateway);
+        if (builder.Configuration["OMNY_ROUTE_MANIFEST"] is { Length: > 0 } manifest)
+            File.WriteAllText(ProjectPath(manifest), JsonSerializer.Serialize(routes));
+        return gateway;
+    }
+
+    private void ConfigurePostgres()
+    {
+        if (postgres is null)
+            return;
+        var name = postgres.DbName;
+        var testRun = builder.Configuration["OMNY_TEST_RUN_ID"];
+        if (postgres.TestDbNameApproach == TestDbNameApproach.Test_Prefix_Then_Per_Run_Guid
+            && testRun is not null)
+            name = $"test_{name}_{Guid.Parse(testRun):N}";
+        if (name.Length is < 1 or > 63 || !(char.IsAsciiLetter(name[0]) || name[0] == '_')
+            || name.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '_'))
+            throw new InvalidOperationException("The configured PostgreSQL database name must be an ASCII SQL identifier of at most 63 characters.");
+        var external = builder.Configuration["OMNY_POSTGRES_EXTERNAL"] ?? builder.Configuration["ConnectionStrings:omny-external"];
+        var admin = builder.Configuration["OMNY_POSTGRES_ADMIN"] ?? builder.Configuration["ConnectionStrings:omny-admin"];
+        if (external is null && admin is not null)
+            throw new InvalidOperationException("Configure OMNY_POSTGRES_EXTERNAL with the target database connection.");
+        if ((postgres.MigrationProject is null) != (postgres.ScriptsDirectory is null) || (admin is not null && postgres.MigrationProject is null))
+            throw new InvalidOperationException("Configure both the migration project and the scripts directory to provision or migrate a database.");
+
+        IResourceBuilder<IResourceWithConnectionString> database;
+        IResourceBuilder<PostgresServerResource>? server = null;
+        if (external is null)
+        {
+            server = builder.AddPostgres("postgres").WithImageTag("18.3");
+            database = server.AddDatabase("omny-db", name);
+        }
+        else
+        {
+            var target = new NpgsqlConnectionStringBuilder(external);
+            if (testRun is not null && postgres.TestDbNameApproach == TestDbNameApproach.Test_Prefix_Then_Per_Run_Guid)
+            {
+                if (admin is null)
+                    throw new InvalidOperationException("External per-run test databases require OMNY_POSTGRES_ADMIN.");
+                target.Database = name;
+            }
+            if (target.Database != name)
+                throw new InvalidOperationException("The external connection's Database must match DbName.");
+            database = SecretConnection("omny-db", target.ConnectionString);
+            if ((builder.Configuration["OMNY_POSTGRES_EXTERNAL_URL"] ?? builder.Configuration["ConnectionStrings:omny-external-url"]) is { } url)
+            {
+                var targetUri = new UriBuilder(url);
+                if (targetUri.Scheme is not ("postgres" or "postgresql"))
+                    throw new InvalidOperationException("omny-external-url must use the postgres or postgresql scheme.");
+                targetUri.Path = "/" + name;
+                externalUri = SecretConnection("omny-db-uri", targetUri.Uri.AbsoluteUri);
+            }
+        }
+
+        IResourceBuilder<ProjectResource>? migration = null;
+        if (postgres.MigrationProject is { } project && postgres.ScriptsDirectory is { } scripts)
+        {
+            migration = builder.AddProject("db-init", ProjectPath(project), options => options.ExcludeLaunchProfile = true)
+                .WithEnvironment("OMNY_DB_NAME", name)
+                .WithEnvironment("OMNY_DB_SCRIPTS", ProjectPath(scripts))
+                .WithEnvironment("OMNY_DATABASE", database);
+            if (server is not null)
+                migration.WaitFor(database);
+            if (admin is not null)
+                migration.WithEnvironment("OMNY_POSTGRES_ADMIN", SecretConnection("omny-admin", admin));
+        }
+        foreach (var app in applications.Where(app => !app.IsFrontend))
+        {
+            app.Connect(database, "OMNY_DATABASE");
+            if (migration is not null)
+                app.WaitForMigration(migration);
+        }
+    }
+
+    private void ConfigureCaches(IResourceBuilder<ProjectResource> gateway)
+    {
+        if (cache is null)
+            return;
+        var enabled = new[] { cache.PersistentCache, cache.TemporaryCache };
+        if (enabled.Contains(CacheType.Redis))
+        {
+            var redis = builder.AddRedis("redis");
+            gateway.WaitFor(redis);
+            foreach (var app in applications.Where(app => !app.IsFrontend))
+                app.SetEnvironment("OMNY_REDIS", redis.Resource.UriExpression);
+        }
+        if (enabled.Contains(CacheType.DynamoDB))
+        {
+            var dynamo = builder.AddContainer("dynamodb", "amazon/dynamodb-local", "2.6.1")
+                .WithArgs("-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb")
+                .WithHttpEndpoint(targetPort: 8000, name: "http");
+            gateway.WaitFor(dynamo);
+            foreach (var app in applications.Where(app => !app.IsFrontend))
+                app.SetEnvironment("OMNY_DYNAMODB_ENDPOINT", ReferenceExpression.Create($"{dynamo.GetEndpoint("http")}"));
+        }
+    }
+
+    private Route[] OrderedRoutes()
+    {
+        var routes = applications.SelectMany(app => app.Patterns.Select(pattern => new Route(app.Name, pattern, app.IsFrontend))).ToArray();
+        if (routes.Count(route => route.Pattern == "/**" && route.Frontend) != 1
+            || routes.Count(route => route.Pattern == "/**") != 1)
+            throw new InvalidOperationException("One frontend must own the /** fallback route.");
+        if (routes.Select(route => route.Pattern).Distinct(StringComparer.OrdinalIgnoreCase).Count() != routes.Length)
+            throw new InvalidOperationException("Gateway patterns must be unique.");
+        return routes.OrderBy(route => route.Pattern == "/**")
+            .ThenByDescending(route => route.Pattern.Length)
+            .ThenBy(route => route.Pattern, StringComparer.Ordinal).ToArray();
+    }
+
+    private void AddApplication<T>(string name, string[] patterns, WebApplicationOptions options,
+        EndpointReference endpoint, IResourceBuilder<T> resource,
+        Action<IResourceBuilder<IResourceWithConnectionString>, string> connect,
+        Action<IResourceBuilder<ProjectResource>> waitForMigration)
+        where T : class, IResourceWithEnvironment, IResourceWithEndpoints
+    {
+        var health = options.HealthPath ?? (options.IsFrontend ? "/" : "/health/ready");
+        foreach (var (key, value) in options.Environment)
+            resource.WithEnvironment(key, value);
+        resource.WithHttpHealthCheck(health, endpointName: "http");
+        var normalized = patterns.Select(pattern => "/" + pattern.TrimStart('/')).ToArray();
+        if (normalized.Length == 0 || normalized.Any(pattern => pattern != "/**"
+            && (pattern.Contains("//", StringComparison.Ordinal)
+                || pattern.TrimEnd('*').Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('/' or '-' or '_' or '.'))
+                || (pattern.Contains('*') && (!pattern.EndsWith("/*", StringComparison.Ordinal) || pattern.Count(c => c == '*') != 1)))))
+            throw new ArgumentException("Use literal routes, prefix routes ending in /*, or /**.", nameof(patterns));
+        applications.Add(new(name, normalized, options.IsFrontend, health, endpoint, gateway => gateway.WaitFor(resource), connect, waitForMigration,
+            (key, value) => resource.WithEnvironment(key, value)));
+    }
+
+    private IResourceBuilder<IResourceWithConnectionString> SecretConnection(string name, string value)
+    {
+        var parameter = builder.AddParameter($"{name}-value", value, publishValueAsDefault: false, secret: true);
+        return builder.AddConnectionString(name, ReferenceExpression.Create($"{parameter}"));
+    }
+
+    private string ProjectPath(string path) => Path.GetFullPath(path, builder.AppHostDirectory);
+
+    private static WebApplicationOptions Configure(Action<WebApplicationOptions>? configure)
+    {
+        var options = new WebApplicationOptions();
+        configure?.Invoke(options);
+        return options;
+    }
+
+    private sealed record Application(string Name, string[] Patterns, bool IsFrontend, string HealthPath, EndpointReference Endpoint,
+        Action<IResourceBuilder<ProjectResource>> AddGatewayWait, Action<IResourceBuilder<IResourceWithConnectionString>, string> Connect,
+        Action<IResourceBuilder<ProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment);
+
+    public sealed record Route(string Origin, string Pattern, bool Frontend);
+}

@@ -1,0 +1,18 @@
+{
+  "name": "omny-sample",
+  "main": "build/worker/shim.mjs",
+  "compatibility_date": "2025-10-01",
+  "vars": { "OMNY_TENANT_DOMAIN": "localhost" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "omny-sample-local",
+      "database_id": "00000000-0000-0000-0000-000000000001",
+      "migrations_dir": "../Api/migrations"
+    }
+  ],
+  "build": {
+    "command": "dotnet build Omny.Sample.Worker.csproj",
+    "watch_dir": ["src"]
+  }
+}

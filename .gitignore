@@ -9,3 +9,11 @@ dist/
 .wrangler/
 
 .build-cache/
+
+/samples/Worker/build/
+/aspire.config.json
+/tests/e2e/aspire.config.json
+/tests/e2e/test-results/
+/tests/e2e/playwright-report/
+/deploy/.work/
+/samples/AppHost/.aspire/

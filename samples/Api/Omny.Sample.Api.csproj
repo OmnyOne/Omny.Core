@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Omny.Core.Web.Abstractions/Omny.Core.Web.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Events.Abstractions/Omny.Core.Events.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Sql.Abstractions/Omny.Core.Sql.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Generators/Omny.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

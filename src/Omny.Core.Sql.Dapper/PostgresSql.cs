@@ -1,0 +1,80 @@
+using System.Data.Common;
+using global::Dapper;
+using Npgsql;
+using Omny.Core.Tenancy;
+
+namespace Omny.Core.Sql.Dapper;
+
+/// <summary>Executes parameterized SQL with explicit row mapping for dynamic statements.</summary>
+public sealed class PostgresSql(TenantDatabases databases) : ISql
+{
+    public async ValueTask<int> ExecuteAsync(Tenant tenant, SqlStatement statement, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(tenant, cancellationToken);
+        await using var command = CreateCommand(connection, statement);
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async ValueTask<IReadOnlyList<T>> QueryAsync<T>(Tenant tenant, SqlStatement statement,
+        Func<ISqlRow, T> map, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(tenant, cancellationToken);
+        await using var command = CreateCommand(connection, statement);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var result = new List<T>();
+        var row = new Row(reader);
+        while (await reader.ReadAsync(cancellationToken))
+            result.Add(map(row));
+        return result;
+    }
+
+    public async ValueTask CheckAsync(string readinessSql, CancellationToken cancellationToken)
+    {
+        // Keep this command on the explicit ADO path because the host owns its SQL.
+        await using var connection = await OpenAsync(databases.Primary, cancellationToken);
+        await using var command = new NpgsqlCommand(readinessSql, connection);
+        await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    [DapperAot]
+    public async ValueTask<bool> HasMigrationAsync(string name, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(databases.Primary, cancellationToken);
+        var found = await connection.QuerySingleAsync<int>(
+            "SELECT count(*)::int FROM omny_migrations WHERE name = @Name", new { Name = name });
+        return found == 1;
+    }
+
+    private async ValueTask<NpgsqlConnection> OpenAsync(Tenant tenant, CancellationToken cancellationToken) =>
+        await OpenAsync(await databases.ForAsync(tenant, cancellationToken), cancellationToken);
+
+    private static async ValueTask<NpgsqlConnection> OpenAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        var connection = new NpgsqlConnection(connectionString);
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static NpgsqlCommand CreateCommand(NpgsqlConnection connection, SqlStatement statement)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = statement.Text;
+        foreach (var parameter in statement.Parameters)
+            command.Parameters.AddWithValue(parameter.Name, parameter.Value ?? DBNull.Value);
+        return command;
+    }
+
+    private sealed class Row(DbDataReader reader) : ISqlRow
+    {
+        public string GetString(int ordinal) => reader.GetString(ordinal);
+        public long GetInt64(int ordinal) => reader.GetInt64(ordinal);
+    }
+}

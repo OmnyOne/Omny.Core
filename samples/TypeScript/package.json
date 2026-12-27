@@ -1,0 +1,7 @@
+{
+  "name": "omny-typescript-sample",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "node server.ts" },
+  "engines": { "node": ">=24" }
+}

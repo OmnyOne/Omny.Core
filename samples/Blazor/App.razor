@@ -1,0 +1,67 @@
+@using System.Net.Http
+@using System.Text.Json
+@using System.Text.Json.Serialization
+@using Omny.Sample.Blazor
+@inject HttpClient Api
+
+<main>
+    <h1>Visit book</h1>
+    <form @onsubmit="Save" @onsubmit:preventDefault>
+        <label for="name">Name</label>
+        <input id="name" @bind="name" required maxlength="80" />
+        <button disabled="@busy">Sign the visit book</button>
+    </form>
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    <ul aria-label="Visits">
+        @foreach (var visit in visits)
+        {
+            <li @key="visit.Id">@visit.Name</li>
+        }
+    </ul>
+</main>
+
+@code {
+    private Visit[] visits = [];
+    private string name = "";
+    private string? error;
+    private bool busy;
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private async Task Load()
+    {
+        try
+        {
+            await using var body = await Api.GetStreamAsync("api/visits");
+            visits = await JsonSerializer.DeserializeAsync(body, BrowserJson.Default.VisitArray) ?? [];
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not load visits.";
+        }
+    }
+
+    private async Task Save()
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            using var response = await Api.PostAsync("api/visits", new StringContent(name));
+            response.EnsureSuccessStatusCode();
+            name = "";
+            await Load();
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not save the visit.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "omny-deployment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "plan": "node run.mjs preview",
+    "deploy": "node run.mjs up",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@pulumi/aws": "^7.0.0",
+    "@pulumi/cloudflare": "^6.0.0",
+    "@pulumi/pulumi": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": { "node": ">=24" }
+}

@@ -1,0 +1,17 @@
+<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Omny.Core.Aspire/Omny.Core.Aspire.csproj" IsAspireProjectResource="false" />
+    <ProjectReference Include="../ApiHost/Omny.Sample.ApiHost.csproj" />
+    <ProjectReference Include="../Blazor/Omny.Sample.Blazor.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Gateway/Omny.Core.Gateway.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj" />
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="13.6.5" />
+  </ItemGroup>
+</Project>

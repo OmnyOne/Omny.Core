@@ -1,10 +1,8 @@
 using System.Net;
 using System.Net.Http;
-using System.Text.Json;
 using Omny.Core;
 using Omny.Core.Routing;
 using Omny.Core.Web;
-using Omny.Core.WebAssembly;
 
 var count = 0;
 async Task Check(string name, Func<Task> test)
@@ -152,24 +150,6 @@ await Check("Task, ValueTask, JSON, and empty responses", async () =>
     Equal(HttpStatusCode.NoContent, (await Get(tree, "/empty")).Status);
     Equal(HttpStatusCode.NoContent, (await Get(tree, "/empty-task")).Status);
 });
-await Check("binary typed HTTP adapter and portable JSON adapter", async () =>
-{
-    var tree = new RouteTree();
-    tree.MapPost("/echo", (HttpRequestMessage request) => new HttpResponseMessage(HttpStatusCode.Created)
-    {
-        Content = new ByteArrayContent(request.Content!.ReadAsByteArrayAsync().Result)
-    });
-    var app = new WasmHttpApplication(tree);
-    var typed = await app.HandleAsync(new WasmHttpRequest("POST", "https://test/echo", new(), [0, 255, 128]));
-    Equal(201, typed.Status);
-    Equal("AP+A", Convert.ToBase64String(typed.Body));
-    var response = await app.HandleAsync("{\"method\":\"POST\",\"url\":\"https://test/echo\",\"headers\":{},\"bodyBase64\":\"AP+A\"}");
-    using var json = JsonDocument.Parse(response);
-    Equal(201, json.RootElement.GetProperty("status").GetInt32());
-    Equal("AP+A", json.RootElement.GetProperty("bodyBase64").GetString());
-    using var invalid = JsonDocument.Parse(await app.HandleAsync("invalid"));
-    Equal(400, invalid.RootElement.GetProperty("status").GetInt32());
-});
 await Check("cancellation is respected", async () =>
 {
     using var cts = new CancellationTokenSource(); cts.Cancel();
@@ -177,7 +157,7 @@ await Check("cancellation is respected", async () =>
     catch (OperationCanceledException) { return; }
     throw new Exception("Expected cancellation");
 });
-Console.WriteLine($"{count} routing/ABI tests passed.");
+Console.WriteLine($"{count} routing tests passed.");
 
 public sealed class TestApi
 {

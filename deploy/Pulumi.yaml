@@ -1,0 +1,7 @@
+name: omny
+runtime:
+  name: nodejs
+  options:
+    typescript: true
+main: index.ts
+description: Omny sample hosting and edge routes
