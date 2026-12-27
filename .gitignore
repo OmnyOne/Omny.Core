@@ -3,3 +3,9 @@ obj/
 .vs/
 .vscode/
 .idea/
+
+node_modules/
+dist/
+.wrangler/
+
+.build-cache/

@@ -1,0 +1,24 @@
+package omny:core@0.1.0;
+
+interface http-api {
+  record header {
+    name: string,
+    values: list<string>,
+  }
+  record http-request {
+    method: string,
+    url: string,
+    headers: list<header>,
+    body: list<u8>,
+  }
+  record http-response {
+    status: u16,
+    headers: list<header>,
+    body: list<u8>,
+  }
+  handle: func(request: http-request) -> http-response;
+}
+
+world library {
+  export http-api;
+}
