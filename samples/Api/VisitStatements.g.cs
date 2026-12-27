@@ -18,4 +18,19 @@ public sealed class VisitStatements(bool useSqlite = false) : IVisitStatements
             new SqlParameter("@p0", visit.Tenant.Id),
             new SqlParameter("@p1", visit.Id),
             new SqlParameter("@p2", visit.Name));
+
+    public SqlStatement Receipt(string tenant, string id) =>
+        new(useSqlite
+            ? @"SELECT ""source_id"" FROM ""visit_receipts"" WHERE ""tenant_id"" = ? AND ""visit_id"" = ?"
+            : @"SELECT ""source_id"" FROM ""visit_receipts"" WHERE ""tenant_id"" = @p0 AND ""visit_id"" = @p1",
+            new SqlParameter("@p0", tenant),
+            new SqlParameter("@p1", id));
+
+    public SqlStatement InsertReceipt(VisitRecorded visit, string sourceId) =>
+        new(useSqlite
+            ? @"INSERT INTO ""visit_receipts"" (""tenant_id"", ""visit_id"", ""source_id"") VALUES (?, ?, ?)"
+            : @"INSERT INTO ""visit_receipts"" (""tenant_id"", ""visit_id"", ""source_id"") VALUES (@p0, @p1, @p2)",
+            new SqlParameter("@p0", visit.Tenant.Id),
+            new SqlParameter("@p1", visit.Id),
+            new SqlParameter("@p2", sourceId));
 }

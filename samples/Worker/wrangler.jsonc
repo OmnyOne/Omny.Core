@@ -8,7 +8,7 @@
       "binding": "DB",
       "database_name": "omny-sample-local",
       "database_id": "00000000-0000-0000-0000-000000000001",
-      "migrations_dir": "../Api/migrations"
+      "migrations_dir": "migrations"
     }
   ],
   "build": {

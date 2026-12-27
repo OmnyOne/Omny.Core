@@ -4,9 +4,12 @@
     <Project Path="Omny.Core.Events.Abstractions/Omny.Core.Events.Abstractions.csproj" />
     <Project Path="Omny.Core.Web.Abstractions/Omny.Core.Web.Abstractions.csproj" />
     <Project Path="Omny.Core.Routing/Omny.Core.Routing.csproj" />
+  <Project Path="../samples/EventHost/Omny.Sample.EventHost.csproj" />
     <Project Path="../tests/Omny.Core.Routing.Tests/Omny.Core.Routing.Tests.csproj" />
   <Project Path="Omny.Core.SharpFlare/Omny.Core.SharpFlare.csproj" />
   <Project Path="Omny.Core.Aspire/Omny.Core.Aspire.csproj" />
+  <Project Path="Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />
+  <Project Path="Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
   <Project Path="Omny.Core.Gateway/Omny.Core.Gateway.csproj" />
   <Project Path="Omny.Core.Generators/Omny.Core.Generators.csproj" />
   <Project Path="Omny.Core.Postgres/Omny.Core.Postgres.csproj" />

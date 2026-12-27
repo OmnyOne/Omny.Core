@@ -1,5 +1,6 @@
 using Omny.Core.Events;
 using Omny.Core.SharpFlare;
+using Omny.Core.Sql;
 using Omny.Core.Tenancy;
 using Omny.Sample.Api;
 using SharpFlare;
@@ -12,14 +13,33 @@ public sealed class Worker : WorkerEntrypoint
         var domain = env.GetVar("OMNY_TENANT_DOMAIN");
         var tenants = new DomainTenants([KeyValuePair.Create(domain, new Tenant("sample"))]);
         var database = new D1Sql(_ => env.GetD1("DB"));
-        var events = new InProcessEvents();
-        var visits = new VisitsApi(tenants, database, new VisitStatements(useSqlite: true), events);
-        VisitsApiOmnyEvents.Map(events, visits);
+        var statements = new VisitStatements(useSqlite: true);
+        var visits = new VisitsApi(tenants, database, statements, new D1VisitWriter(database, statements));
 
         var router = new CfRouter();
         var endpoints = new WorkerEndpoints(router);
         StatusApiOmnyEndpoints.Map(endpoints);
         VisitsApiOmnyEndpoints.Map(endpoints, visits);
         return router.RunAsync(request, env, context);
+    }
+}
+
+internal sealed class D1VisitWriter(D1Sql database, IVisitStatements statements) : IVisitWriter
+{
+    public async ValueTask RecordAsync(VisitRecorded visit, string sourceId, CancellationToken cancellationToken)
+    {
+        var envelope = VisitEvents.CreateEnvelope(visit, sourceId);
+        var eventId = envelope.Id.ToString("D");
+        await database.ExecuteBatchAsync(visit.Tenant, [
+            statements.Insert(visit),
+            new("INSERT INTO omny_outbox(id, source_id, body) VALUES (?, ?, ?)",
+                new SqlParameter("id", eventId), new("source", sourceId), new("body", DurableEvents.Serialize(envelope)))
+        ], cancellationToken);
+
+        // D1 runs the sample receipt locally. A separate Worker consumer can drain pending rows after failure.
+        await database.ExecuteBatchAsync(visit.Tenant, [
+            statements.InsertReceipt(visit, envelope.SourceId),
+            new("UPDATE omny_outbox SET sent_at = CURRENT_TIMESTAMP WHERE id = ?", new SqlParameter("id", eventId))
+        ], cancellationToken);
     }
 }

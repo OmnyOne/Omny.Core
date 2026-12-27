@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
     <ProjectReference Include="../Api/Omny.Sample.Api.csproj" />
     <ProjectReference Include="../../src/Omny.Core.AspNet/Omny.Core.AspNet.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Sql.Dapper/Omny.Core.Sql.Dapper.csproj" />

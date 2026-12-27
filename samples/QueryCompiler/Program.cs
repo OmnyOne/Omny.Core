@@ -6,6 +6,8 @@ if (args.Length != 1)
 
 var list = new Query("visits").Select("id", "name").Where("tenant_id", "tenant").OrderBy("name", "id");
 var insert = new Query("visits").AsInsert(["tenant_id", "id", "name"], ["tenant", "id", "name"]);
+var receipt = new Query("visit_receipts").Select("source_id").Where("tenant_id", "tenant").Where("visit_id", "id");
+var insertReceipt = new Query("visit_receipts").AsInsert(["tenant_id", "visit_id", "source_id"], ["tenant", "id", "source"]);
 var postgres = new PostgresCompiler();
 var sqlite = new SqliteCompiler();
 var postgresList = postgres.Compile(list);
@@ -32,6 +34,18 @@ public sealed class VisitStatements(bool useSqlite = false) : IVisitStatements
             ? {{Literal(sqliteInsert.RawSql)}}
             : {{Literal(postgresInsert.Sql)}},
             {{Parameters(postgresInsert, sqliteInsert, ("tenant", "visit.Tenant.Id"), ("id", "visit.Id"), ("name", "visit.Name"))}});
+
+    public SqlStatement Receipt(string tenant, string id) =>
+        new(useSqlite
+            ? {{Literal(sqlite.Compile(receipt).RawSql)}}
+            : {{Literal(postgres.Compile(receipt).Sql)}},
+            {{Parameters(postgres.Compile(receipt), sqlite.Compile(receipt), ("tenant", "tenant"), ("id", "id"))}});
+
+    public SqlStatement InsertReceipt(VisitRecorded visit, string sourceId) =>
+        new(useSqlite
+            ? {{Literal(sqlite.Compile(insertReceipt).RawSql)}}
+            : {{Literal(postgres.Compile(insertReceipt).Sql)}},
+            {{Parameters(postgres.Compile(insertReceipt), sqlite.Compile(insertReceipt), ("tenant", "visit.Tenant.Id"), ("id", "visit.Id"), ("source", "sourceId"))}});
 }
 """" + "\n");
 

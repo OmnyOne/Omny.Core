@@ -12,14 +12,22 @@ namespace Omny.Sample.Api;
 public sealed record VisitRecorded(Tenant Tenant, string Id, string Name);
 
 public sealed record Visit(string Id, string Name);
+public sealed record VisitReceipt(string SourceId);
+
+public interface IVisitWriter
+{
+    ValueTask RecordAsync(VisitRecorded visit, string sourceId, CancellationToken cancellationToken);
+}
 
 public interface IVisitStatements
 {
     SqlStatement List(string tenant);
     SqlStatement Insert(VisitRecorded visit);
+    SqlStatement Receipt(string tenant, string id);
+    SqlStatement InsertReceipt(VisitRecorded visit, string sourceId);
 }
 
-public sealed class VisitsApi(ITenantDirectory tenants, ISql database, IVisitStatements statements, IEventPublisher events)
+public sealed class VisitsApi(ITenantDirectory tenants, ISql database, IVisitStatements statements, IVisitWriter writer)
 {
     [WebApi(HttpMethod.Get, "/api/visits", false)]
     public async ValueTask<ApiResponse> List(ApiRequest request, CancellationToken cancellationToken)
@@ -45,7 +53,7 @@ public sealed class VisitsApi(ITenantDirectory tenants, ISql database, IVisitSta
             return new(400, "Enter a name between 1 and 80 characters.");
 
         var visit = new Visit(Guid.NewGuid().ToString("N"), name);
-        await events.PublishAsync(new VisitRecorded(tenant, visit.Id, name), cancellationToken);
+        await writer.RecordAsync(new VisitRecorded(tenant, visit.Id, name), request.EventSourceId, cancellationToken);
         return ApiResponse.Json(JsonSerializer.Serialize(visit, VisitJson.Default.Visit), 201);
     }
 
@@ -53,12 +61,40 @@ public sealed class VisitsApi(ITenantDirectory tenants, ISql database, IVisitSta
     public ValueTask<ApiResponse> Session(ApiRequest request, CancellationToken cancellationToken) =>
         ValueTask.FromResult(ApiResponse.Json("""{"authenticated":true}"""));
 
+    [WebApi(HttpMethod.Get, "/api/visits/{id}/receipt", false)]
+    public async ValueTask<ApiResponse> Receipt(ApiRequest request, CancellationToken cancellationToken)
+    {
+        var tenant = await tenants.FindAsync(request.Host, cancellationToken);
+        if (tenant is null || !request.RouteValues.TryGetValue("id", out var id))
+            return new(404, "Receipt not found");
+
+        var result = await database.QueryAsync(tenant, statements.Receipt(tenant.Id, id),
+            row => new VisitReceipt(row.GetString(0)), cancellationToken);
+        return result.Count == 0 ? new(404, "Receipt not found") :
+            ApiResponse.Json(JsonSerializer.Serialize(result[0], VisitJson.Default.VisitReceipt));
+    }
+}
+
+public sealed class VisitEvents(ISql sql, IVisitStatements statements)
+{
     [EventHandler]
-    public async ValueTask Store(VisitRecorded visit, CancellationToken cancellationToken) =>
-        await database.ExecuteAsync(visit.Tenant, statements.Insert(visit), cancellationToken);
+    public async ValueTask RecordReceipt(VisitRecorded visit, EventDelivery delivery, CancellationToken cancellationToken) =>
+        await sql.ExecuteAsync(visit.Tenant, statements.InsertReceipt(visit, delivery.Envelope.SourceId), cancellationToken);
+
+    public static DurableEventHandlers Register(ISql session, IVisitStatements statements)
+    {
+        var handlers = new DurableEventHandlers(VisitJson.Default);
+        VisitEventsOmnyEvents.MapDurable(handlers, new VisitEvents(session, statements));
+        return handlers;
+    }
+
+    public static EventEnvelope CreateEnvelope(VisitRecorded visit, string sourceId) =>
+        DurableEvents.Create("visits.recorded.v1", sourceId, visit.Tenant.Id, visit, VisitJson.Default.VisitRecorded);
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Visit))]
 [JsonSerializable(typeof(Visit[]))]
+[JsonSerializable(typeof(VisitReceipt))]
+[JsonSerializable(typeof(VisitRecorded))]
 internal partial class VisitJson : JsonSerializerContext;

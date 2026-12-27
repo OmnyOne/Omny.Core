@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import * as aws from "@pulumi/aws";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
+import { addEventDelivery } from "./events.js";
 
 const config = new pulumi.Config();
 const target = process.env.OMNY_DEPLOY_TARGET ?? "aws";
@@ -50,6 +51,8 @@ function deployAws() {
             ? "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
             : "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
     });
+    const outbox = addEventDelivery(role, database, vpcConfig, config.getSecret("tenantDatabases") ?? "{}",
+        { layers: [], variables: {} });
     const lambda = new aws.lambda.Function("api", {
         role: role.arn,
         runtime: "dotnet10",
@@ -65,11 +68,11 @@ function deployAws() {
             AWS_LWA_PORT: "8080",
             AWS_LWA_READINESS_CHECK_PATH: "/_omny/lambda",
             ASPNETCORE_HTTP_PORTS: "8080",
-            OMNY_DATABASE: database,
+            ...outbox.variables,
             OMNY_ORIGIN_SECRET: originSecret,
             OMNY_TENANTS_JSON: tenantConfiguration
         } }
-    }, { dependsOn: executionPolicy });
+    }, { dependsOn: [executionPolicy, outbox.apiSend] });
 
     const api = new aws.apigatewayv2.Api("api-http", { protocolType: "HTTP" });
     const integration = new aws.apigatewayv2.Integration("api-integration", {

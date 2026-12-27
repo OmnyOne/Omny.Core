@@ -6,26 +6,69 @@ using Omny.Core.Tenancy;
 namespace Omny.Core.Sql.Dapper;
 
 /// <summary>Executes parameterized SQL with explicit row mapping for dynamic statements.</summary>
-public sealed class PostgresSql(TenantDatabases databases) : ISql
+public sealed class PostgresSql(TenantDatabases databases) : ITransactionalSql
 {
     public async ValueTask<int> ExecuteAsync(Tenant tenant, SqlStatement statement, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(tenant, cancellationToken);
-        await using var command = CreateCommand(connection, statement);
-        return await command.ExecuteNonQueryAsync(cancellationToken);
+        return await ExecuteAsync(connection, null, statement, cancellationToken);
     }
 
     public async ValueTask<IReadOnlyList<T>> QueryAsync<T>(Tenant tenant, SqlStatement statement,
         Func<ISqlRow, T> map, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(tenant, cancellationToken);
-        await using var command = CreateCommand(connection, statement);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await QueryAsync(connection, null, statement, map, cancellationToken);
+    }
+
+    public async ValueTask InTransactionAsync(Tenant tenant, Func<ISql, CancellationToken, ValueTask> work,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(tenant, cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await work(new Session(connection, transaction, tenant), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async ValueTask<int> ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction,
+        SqlStatement statement, CancellationToken token)
+    {
+        await using var command = CreateCommand(connection, transaction, statement);
+        return await command.ExecuteNonQueryAsync(token);
+    }
+
+    private static async ValueTask<IReadOnlyList<T>> QueryAsync<T>(NpgsqlConnection connection, NpgsqlTransaction? transaction,
+        SqlStatement statement, Func<ISqlRow, T> map, CancellationToken token)
+    {
+        await using var command = CreateCommand(connection, transaction, statement);
+        await using var reader = await command.ExecuteReaderAsync(token);
         var result = new List<T>();
         var row = new Row(reader);
-        while (await reader.ReadAsync(cancellationToken))
+        while (await reader.ReadAsync(token))
             result.Add(map(row));
         return result;
+    }
+
+    private sealed class Session(NpgsqlConnection connection, NpgsqlTransaction transaction, Tenant tenant) : ISql
+    {
+        public ValueTask<int> ExecuteAsync(Tenant target, SqlStatement statement, CancellationToken cancellationToken)
+        {
+            Check(target);
+            return PostgresSql.ExecuteAsync(connection, transaction, statement, cancellationToken);
+        }
+
+        public ValueTask<IReadOnlyList<T>> QueryAsync<T>(Tenant target, SqlStatement statement, Func<ISqlRow, T> map,
+            CancellationToken cancellationToken)
+        {
+            Check(target);
+            return PostgresSql.QueryAsync(connection, transaction, statement, map, cancellationToken);
+        }
+
+        private void Check(Tenant target)
+        {
+            if (target != tenant)
+                throw new InvalidOperationException("The SQL transaction belongs to another tenant.");
+        }
     }
 
     public async ValueTask CheckAsync(string readinessSql, CancellationToken cancellationToken)
@@ -63,9 +106,10 @@ public sealed class PostgresSql(TenantDatabases databases) : ISql
         }
     }
 
-    private static NpgsqlCommand CreateCommand(NpgsqlConnection connection, SqlStatement statement)
+    private static NpgsqlCommand CreateCommand(NpgsqlConnection connection, NpgsqlTransaction? transaction, SqlStatement statement)
     {
         var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = statement.Text;
         foreach (var parameter in statement.Parameters)
             command.Parameters.AddWithValue(parameter.Name, parameter.Value ?? DBNull.Value);

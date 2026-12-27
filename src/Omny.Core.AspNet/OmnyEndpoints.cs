@@ -25,7 +25,11 @@ public static class OmnyEndpoints
                 var values = request.RouteValues.ToDictionary(
                     entry => entry.Key, entry => entry.Value?.ToString() ?? "", StringComparer.Ordinal);
                 var input = new ApiRequest(request.Host.Host, request.Path.Value ?? "/", request.QueryString.Value ?? "",
-                    request.Headers.Authorization.ToString(), "", values);
+                    request.Headers.Authorization.ToString(), "", values)
+                {
+                    RequestId = context.TraceIdentifier,
+                    EventSourceId = context.Features.Get<OmnyRequestIdentity>()?.EventSourceId ?? context.TraceIdentifier
+                };
                 if (requireAuthorization && (authorize is null || !await authorize(input, cancellationToken)))
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;

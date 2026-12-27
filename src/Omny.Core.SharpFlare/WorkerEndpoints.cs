@@ -16,16 +16,22 @@ public sealed class WorkerEndpoints(CfRouter router,
                 var request = context.Request;
                 var uri = request.Uri;
                 var input = new ApiRequest(uri.Host, request.Path, uri.Query, request.Headers.Get("Authorization"),
-                    "", context.Params);
+                    "", context.Params)
+                {
+                    RequestId = Guid.NewGuid().ToString("N")
+                };
+                input = input with { EventSourceId = input.RequestId };
                 if (requireAuthorization && (authorize is null || !await authorize(input, CancellationToken.None)))
-                    return CfResponse.Unauthorized().WithHeader("WWW-Authenticate", "Bearer");
+                    return CfResponse.Unauthorized().WithHeader("WWW-Authenticate", "Bearer")
+                        .WithHeader("X-Request-ID", input.RequestId);
 
                 if (request.Method != "GET" && request.Method != "HEAD")
                     input = input with { Body = await request.TextAsync() };
                 var response = await handler(input, CancellationToken.None);
-                return response.Status is 204 or 304
+                return (response.Status is 204 or 304
                     ? CfResponse.Empty(response.Status)
-                    : CfResponse.Text(response.Body, response.Status, response.ContentType);
+                    : CfResponse.Text(response.Body, response.Status, response.ContentType))
+                    .WithHeader("X-Request-ID", input.RequestId);
             });
     }
 

@@ -55,3 +55,13 @@ Set `OMNY_DEPLOY_TARGET=cloudflare`, `OMNY_D1_DATABASE`, `OMNY_PUBLIC_DOMAIN`, a
 Make a deployment copy of the Worker's Wrangler configuration beside the sample configuration. Replace the D1 placeholder ID with the `databaseId` stack output, set its database name to `OMNY_D1_DATABASE`, set the Worker name, and set `OMNY_TENANT_DOMAIN` to the public domain. Apply migrations with `wrangler d1 migrations apply DB --remote --config <deployment-config>` and deploy with `wrangler deploy --config <deployment-config>`. Set `OMNY_WORKER_NAME` to that deployed script name and run Pulumi again to add the Worker routes. Keep credentials in provider configuration rather than Wrangler vars.
 
 These deployment definitions are intended for preview and iteration. No live cloud deployment has been performed for the sample.
+
+## Durable events
+
+Publish `samples/EventHost` with NativeAOT for Linux ARM64. Rename the executable to `bootstrap`, ZIP it at the archive root with its publish output, and set `OMNY_EVENT_LAMBDA_ZIP`.
+
+Pulumi creates a default SQS queue and consumer Lambda, a dead-letter queue, and a scheduled recovery Lambda. To route named events to separate consumers, set `OMNY_EVENT_HANDLERS`, for example `{"receipts":{"events":["visits.recorded.v1"]}}`. Each mapping creates one queue, one dead-letter queue, and one event-source mapping with partial batch failure reporting. A handler entry can select a different ZIP using `zip`. With no mappings configured, every event goes to the default handler. An event maps to at most one queue. Subscribers registered within that handler can fan out inside its transaction.
+
+A visit and its outbox row commit together. The API Lambda tries to send pending rows from its own invocation after the request handler completes. It records a successful send in the same transaction that claimed the outbox row. The scheduled Lambda retries pending rows. Delivery is at least once because a process can fail between the SQS send and the PostgreSQL update. The consumer inbox deduplicates by consumer and envelope ID in the same transaction as handler writes. Non-transactional side effects still need an idempotency key. The D1 sample writes the visit and D1 outbox row atomically and processes its receipt locally. The AWS recovery job drains PostgreSQL only.
+
+Requests return `X-Request-ID`. Local events use that ID as their source. In Lambda, the web adapter-supplied invocation ID is the source, and handlers receive their Lambda invocation ID in `EventDelivery` for follow-up events. Use a current Lambda Web Adapter with the `x-amzn-lambda-context` header. The event envelope's own ID is stable across delivery attempts and distinct from the request or invocation ID.

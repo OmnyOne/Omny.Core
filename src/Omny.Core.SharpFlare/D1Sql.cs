@@ -36,6 +36,35 @@ public sealed class D1Sql(Func<Tenant, CfD1Database> databaseFor) : ISql
         return rows;
     }
 
+    public async ValueTask ExecuteBatchAsync(Tenant tenant, SqlStatement[] statements, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var database = databaseFor(tenant);
+        var commands = new CfD1PreparedStatement[statements.Length];
+        var unbound = new CfD1PreparedStatement[statements.Length];
+        try
+        {
+            for (var i = 0; i < statements.Length; i++)
+            {
+                unbound[i] = database.Prepare(statements[i].Text);
+                commands[i] = Bind(unbound[i], statements[i]) ?? unbound[i];
+            }
+            var result = await database.BatchAsync(commands);
+            foreach (var entry in result)
+                if (!entry.Success)
+                    throw new InvalidOperationException("D1 rejected the transaction.");
+        }
+        finally
+        {
+            for (var i = 0; i < statements.Length; i++)
+            {
+                if (!ReferenceEquals(commands[i], unbound[i]))
+                    commands[i]?.Dispose();
+                unbound[i]?.Dispose();
+            }
+        }
+    }
+
     private static CfD1PreparedStatement? Bind(CfD1PreparedStatement command, SqlStatement statement)
     {
         if (statement.Parameters.Length == 0)

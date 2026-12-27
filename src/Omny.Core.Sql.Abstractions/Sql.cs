@@ -17,3 +17,9 @@ public interface ISql
     ValueTask<IReadOnlyList<T>> QueryAsync<T>(Tenant tenant, SqlStatement statement, Func<ISqlRow, T> map,
         CancellationToken cancellationToken = default);
 }
+
+public interface ITransactionalSql : ISql
+{
+    ValueTask InTransactionAsync(Tenant tenant, Func<ISql, CancellationToken, ValueTask> work,
+        CancellationToken cancellationToken = default);
+}

@@ -2,8 +2,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Amazon.SQS;
 using Omny.Core.AspNet;
-using Omny.Core.Events;
+using Omny.Core.Events.Postgres;
+using Omny.Core.Events.Sqs;
 using Omny.Core.Sql.Dapper;
 using Omny.Core.Tenancy;
 using Omny.Sample.Api;
@@ -22,13 +24,25 @@ ITenantDirectory tenants = new DomainTenants(domains.Length > 0 ? domains :
         ? [KeyValuePair.Create("localhost", new Tenant("sample")), KeyValuePair.Create("127.0.0.1", new Tenant("sample"))]
         : []);
 
+var cloudDatabases = JsonSerializer.Deserialize(config["OMNY_TENANT_DATABASES_JSON"] ?? "{}",
+    HostJson.Default.DictionaryStringString) ?? new();
 var databases = config.GetOmnyDatabases((tenant, _) =>
-    ValueTask.FromResult(config.GetSection("Omny:TenantDatabases")[tenant.Id]));
+    ValueTask.FromResult(cloudDatabases.GetValueOrDefault(tenant.Id) ?? config.GetSection("Omny:TenantDatabases")[tenant.Id]));
 var sql = new PostgresSql(databases);
 IVisitStatements statements = new VisitStatements();
-var events = new InProcessEvents();
-var visits = new VisitsApi(tenants, sql, statements, events);
-VisitsApiOmnyEvents.Map(events, visits);
+var events = new PostgresEvents(sql);
+var visits = new VisitsApi(tenants, sql, statements, new PostgresVisitWriter(events, statements));
+var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
+using var sqs = config["OMNY_SQS_DEFAULT_QUEUE"] is not null ? new AmazonSQSClient() : null;
+if (aws && sqs is null)
+    throw new InvalidOperationException("Configure SQS for the Lambda outbox.");
+IEventTransport transport = sqs is null ? new LocalEvents(events, statements) : SqsEvents.FromEnvironment(sqs);
+if (!aws)
+{
+    builder.Services.AddSingleton<IHostedService>(services => new LocalOutboxPump(events, transport,
+        [new Tenant(""), .. config.GetSection("Omny:TenantDatabases").GetChildren().Select(item => new Tenant(item.Key))],
+        services.GetRequiredService<ILogger<LocalOutboxPump>>()));
+}
 
 var app = builder.Build();
 if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
@@ -56,6 +70,31 @@ if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
         await next(context);
     });
 }
+app.UseOmnyRequestIdentity(aws);
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    finally
+    {
+        if (aws && !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try
+            {
+                var tenant = await tenants.FindAsync(context.Request.Host.Host, deadline.Token);
+                if (tenant is not null && context.Features.Get<OmnyRequestIdentity>() is { } identity)
+                    await events.DispatchAsync(tenant, transport, identity.EventSourceId, cancellationToken: deadline.Token);
+            }
+            catch (Exception error)
+            {
+                app.Logger.LogWarning(error, "Deferred outbox delivery for {RequestId}", context.TraceIdentifier);
+            }
+        }
+    }
+});
 var endpoints = app.MapOmnyApis(tenants.UseTenantOidc(new ConfiguredOidc(config, deploymentTenants.Values)));
 StatusApiOmnyEndpoints.Map(endpoints);
 VisitsApiOmnyEndpoints.Map(endpoints, visits);
@@ -64,7 +103,7 @@ app.MapGet("/health/ready", (RequestDelegate)(async context =>
 {
     try
     {
-        if (!await sql.HasMigrationAsync("001_visits.sql", context.RequestAborted))
+        if (!await sql.HasMigrationAsync("002_outbox.sql", context.RequestAborted))
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
@@ -84,6 +123,7 @@ internal sealed record TenantSettings(string Id, string? Issuer, string? Audienc
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Dictionary<string, TenantSettings>))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
 internal partial class HostJson : JsonSerializerContext;
 
 internal sealed class ConfiguredOidc(IConfiguration configuration, IEnumerable<TenantSettings> deploymentTenants)

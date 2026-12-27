@@ -33,3 +33,15 @@ test("TypeScript receives the Postgres URL through Aspire", async ({ request }) 
     expect(response.ok()).toBeTruthy();
     expect(await response.json()).toEqual({ tenant: "sample", databaseConfigured: true });
 });
+
+test("a committed visit reaches the durable handler with the request source ID", async ({ request }) => {
+    const created = await request.post("/api/visits", { data: `Outbox ${randomUUID()}` });
+    expect(created.status()).toBe(201);
+    const source = created.headers()["x-request-id"];
+    expect(source).toMatch(/^[a-f0-9]{32}$/);
+    const { id } = await created.json();
+    await expect.poll(async () => {
+        const response = await request.get(`/api/visits/${id}/receipt`);
+        return response.ok() ? (await response.json()).sourceId : undefined;
+    }).toBe(source);
+});

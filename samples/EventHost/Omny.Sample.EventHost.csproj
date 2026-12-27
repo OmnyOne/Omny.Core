@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Sql.Dapper/Omny.Core.Sql.Dapper.csproj" />
+    <ProjectReference Include="../Api/Omny.Sample.Api.csproj" />
+    <PackageReference Include="Amazon.Lambda.RuntimeSupport" Version="2.2.0" />
+    <PackageReference Include="Amazon.Lambda.Serialization.SystemTextJson" Version="3.0.1" />
+  </ItemGroup>
+</Project>
