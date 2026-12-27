@@ -6,7 +6,7 @@ using HttpMethod = Omny.Core.Web.HttpMethod;
 namespace Omny.Core.SharpFlare;
 
 public sealed class WorkerEndpoints(CfRouter router,
-    Func<ApiRequest, CancellationToken, ValueTask<bool>>? authorize = null) : IHttpEndpoints
+    Func<ApiRequest, CancellationToken, ValueTask<bool>>? authorize = null, string? requestId = null) : IHttpEndpoints
 {
     public void Map(string pattern, HttpMethod methods, bool requireAuthorization, ApiHandler handler)
     {
@@ -18,7 +18,7 @@ public sealed class WorkerEndpoints(CfRouter router,
                 var input = new ApiRequest(uri.Host, request.Path, uri.Query, request.Headers.Get("Authorization"),
                     "", context.Params)
                 {
-                    RequestId = Guid.NewGuid().ToString("N")
+                    RequestId = requestId ?? Guid.NewGuid().ToString("N")
                 };
                 input = input with { EventSourceId = input.RequestId };
                 if (requireAuthorization && (authorize is null || !await authorize(input, CancellationToken.None)))

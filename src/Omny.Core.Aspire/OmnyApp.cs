@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Npgsql;
@@ -22,10 +23,17 @@ public sealed class CacheOptions
     public CacheType TemporaryCache { get; set; }
 }
 
+public sealed class TelemetryOptions
+{
+    public double TraceSamplingRate { get; set; } = 0.1;
+}
+
 public sealed class WebApplicationOptions
 {
     public bool IsFrontend { get; set; }
     public string? HealthPath { get; set; }
+    public IDictionary<string, ReferenceExpression> EnvironmentReferences { get; } =
+        new Dictionary<string, ReferenceExpression>(StringComparer.Ordinal);
     public IDictionary<string, string> Environment { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 }
 
@@ -39,6 +47,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
     private readonly List<Application> applications = [];
     private PostgresOptions? postgres;
     private CacheOptions? cache;
+    private TelemetryOptions telemetry = new();
     private IResourceBuilder<IResourceWithConnectionString>? externalUri;
 
     public OmnyApp WithCSharpWebApplication(string name, string[] patterns, string projectPath,
@@ -88,12 +97,27 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         return this;
     }
 
+    public OmnyApp WithTelemetryOptions(Action<TelemetryOptions> configure)
+    {
+        var options = new TelemetryOptions();
+        configure(options);
+        if (!double.IsFinite(options.TraceSamplingRate) || options.TraceSamplingRate is < 0 or > 1)
+            throw new ArgumentOutOfRangeException(nameof(configure), "The trace sampling rate must be between 0 and 1.");
+        telemetry = options;
+        return this;
+    }
+
     public IResourceBuilder<ProjectResource> WithGateway(string gatewayProject, int? port = null, string name = "stack-ready")
     {
         var routes = OrderedRoutes();
+        var sampling = telemetry.TraceSamplingRate.ToString(CultureInfo.InvariantCulture);
+        foreach (var app in applications.Where(app => !app.IsFrontend))
+            app.ConfigureTracing(sampling);
         var gateway = builder.AddProject(name, ProjectPath(gatewayProject), options => options.ExcludeLaunchProfile = true)
             .WithHttpEndpoint(port: port, name: "http", env: "ASPNETCORE_HTTP_PORTS")
             .WithExternalHttpEndpoints()
+            .WithEnvironment("OMNY_TRACE_SAMPLING_RATE", sampling)
+            .WithOtlpExporterIfEndpointAvailable(OtlpProtocol.HttpProtobuf)
             .WithHttpHealthCheck("/_omny/ready", statusCode: 204, endpointName: "http");
         for (var i = 0; i < applications.Count; i++)
         {
@@ -111,7 +135,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         ConfigurePostgres();
         ConfigureCaches(gateway);
         if (builder.Configuration["OMNY_ROUTE_MANIFEST"] is { Length: > 0 } manifest)
-            File.WriteAllText(ProjectPath(manifest), JsonSerializer.Serialize(routes));
+            File.WriteAllText(ProjectPath(manifest), JsonSerializer.Serialize(new DeploymentManifest(routes, telemetry.TraceSamplingRate)));
         return gateway;
     }
 
@@ -228,6 +252,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         var health = options.HealthPath ?? (options.IsFrontend ? "/" : "/health/ready");
         foreach (var (key, value) in options.Environment)
             resource.WithEnvironment(key, value);
+        foreach (var (key, value) in options.EnvironmentReferences)
+            resource.WithEnvironment(key, value);
         resource.WithHttpHealthCheck(health, endpointName: "http");
         var normalized = patterns.Select(pattern => "/" + pattern.TrimStart('/')).ToArray();
         if (normalized.Length == 0 || normalized.Any(pattern => pattern != "/**"
@@ -236,7 +262,10 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
                 || (pattern.Contains('*') && (!pattern.EndsWith("/*", StringComparison.Ordinal) || pattern.Count(c => c == '*') != 1)))))
             throw new ArgumentException("Use literal routes, prefix routes ending in /*, or /**.", nameof(patterns));
         applications.Add(new(name, normalized, options.IsFrontend, health, endpoint, gateway => gateway.WaitFor(resource), connect, waitForMigration,
-            (key, value) => resource.WithEnvironment(key, value)));
+            (key, value) => resource.WithEnvironment(key, value),
+            sampling => resource.WithEnvironment("OMNY_TRACE_SAMPLING_RATE", sampling)
+                .WithEnvironment("OTEL_SERVICE_NAME", name)
+                .WithOtlpExporterIfEndpointAvailable(OtlpProtocol.HttpProtobuf)));
     }
 
     private IResourceBuilder<IResourceWithConnectionString> SecretConnection(string name, string value)
@@ -256,7 +285,9 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
 
     private sealed record Application(string Name, string[] Patterns, bool IsFrontend, string HealthPath, EndpointReference Endpoint,
         Action<IResourceBuilder<ProjectResource>> AddGatewayWait, Action<IResourceBuilder<IResourceWithConnectionString>, string> Connect,
-        Action<IResourceBuilder<ProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment);
+        Action<IResourceBuilder<ProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment, Action<string> ConfigureTracing);
+
+    private sealed record DeploymentManifest(Route[] Routes, double TraceSamplingRate);
 
     public sealed record Route(string Origin, string Pattern, bool Frontend);
 }

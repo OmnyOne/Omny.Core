@@ -1,6 +1,9 @@
 using Yarp.ReverseProxy.Configuration;
 
+using Omny.Core.Telemetry;
+
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddOmnyTracing("omny-gateway");
 var origins = builder.Configuration.GetSection("Omny:Origins").GetChildren()
     .Select(section => new Origin(Value(section, "Name"), Value(section, "Url"), Value(section, "HealthPath")))
     .ToArray();

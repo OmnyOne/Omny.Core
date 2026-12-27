@@ -8,7 +8,7 @@ using SharpFlare;
 [Worker]
 public sealed class Worker : WorkerEntrypoint
 {
-    public override Task<CfResponse> FetchAsync(CfRequest request, CfEnv env, CfExecutionContext context)
+    public override async Task<CfResponse> FetchAsync(CfRequest request, CfEnv env, CfExecutionContext context)
     {
         var domain = env.GetVar("OMNY_TENANT_DOMAIN");
         var tenants = new DomainTenants([KeyValuePair.Create(domain, new Tenant("sample"))]);
@@ -17,10 +17,11 @@ public sealed class Worker : WorkerEntrypoint
         var visits = new VisitsApi(tenants, database, statements, new D1VisitWriter(database, statements));
 
         var router = new CfRouter();
-        var endpoints = new WorkerEndpoints(router);
+        var requestId = Guid.NewGuid().ToString("N");
+        var endpoints = new WorkerEndpoints(router, requestId: requestId);
         StatusApiOmnyEndpoints.Map(endpoints);
         VisitsApiOmnyEndpoints.Map(endpoints, visits);
-        return router.RunAsync(request, env, context);
+        return (await router.RunAsync(request, env, context)).WithHeader("X-Request-ID", requestId);
     }
 }
 

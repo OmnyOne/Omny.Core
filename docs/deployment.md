@@ -22,8 +22,8 @@ Publish the API host for a Linux ARM64 environment compatible with Amazon Linux 
 
 ```sh
 # Run the publish on a compatible Linux ARM64 build agent with the AOT toolchain.
-dotnet publish samples/ApiHost -c Release -r linux-arm64 -p:PublishAot=true -o deploy/.work/lambda
-cp deploy/run.sh deploy/.work/lambda/
+dotnet publish samples/ApiHost -c Release -r linux-arm64 -p:PublishAot=true -p:RuntimeFrameworkVersion=10.0.16 -o deploy/.work/lambda
+cp deploy/run.sh deploy/collector.yaml deploy/.work/lambda/
 (cd deploy/.work/lambda && zip -qr ../lambda.zip .)
 export OMNY_LAMBDA_ZIP="$PWD/deploy/.work/lambda.zip"
 
@@ -58,10 +58,24 @@ These deployment definitions are intended for preview and iteration. No live clo
 
 ## Durable events
 
-Publish `samples/EventHost` with NativeAOT for Linux ARM64. Rename the executable to `bootstrap`, ZIP it at the archive root with its publish output, and set `OMNY_EVENT_LAMBDA_ZIP`.
+On the same Linux ARM64 build agent, publish the event runtime and package it separately.
+
+```sh
+dotnet publish samples/EventHost -c Release -r linux-arm64 -p:PublishAot=true -p:RuntimeFrameworkVersion=10.0.16 -o deploy/.work/events
+mv deploy/.work/events/Omny.Sample.EventHost deploy/.work/events/bootstrap
+cp deploy/collector.yaml deploy/.work/events/
+(cd deploy/.work/events && zip -qr ../events.zip .)
+export OMNY_EVENT_LAMBDA_ZIP="$PWD/deploy/.work/events.zip"
+```
 
 Pulumi creates a default SQS queue and consumer Lambda, a dead-letter queue, and a scheduled recovery Lambda. To route named events to separate consumers, set `OMNY_EVENT_HANDLERS`, for example `{"receipts":{"events":["visits.recorded.v1"]}}`. Each mapping creates one queue, one dead-letter queue, and one event-source mapping with partial batch failure reporting. A handler entry can select a different ZIP using `zip`. With no mappings configured, every event goes to the default handler. An event maps to at most one queue. Subscribers registered within that handler can fan out inside its transaction.
 
 A visit and its outbox row commit together. The API Lambda tries to send pending rows from its own invocation after the request handler completes. It records a successful send in the same transaction that claimed the outbox row. The scheduled Lambda retries pending rows. Delivery is at least once because a process can fail between the SQS send and the PostgreSQL update. The consumer inbox deduplicates by consumer and envelope ID in the same transaction as handler writes. Non-transactional side effects still need an idempotency key. The D1 sample writes the visit and D1 outbox row atomically and processes its receipt locally. The AWS recovery job drains PostgreSQL only.
 
 Requests return `X-Request-ID`. Local events use that ID as their source. In Lambda, the web adapter-supplied invocation ID is the source, and handlers receive their Lambda invocation ID in `EventDelivery` for follow-up events. Use a current Lambda Web Adapter with the `x-amzn-lambda-context` header. The event envelope's own ID is stable across delivery attempts and distinct from the request or invocation ID.
+
+## OpenTelemetry
+
+The AppHost sets the root trace sampling rate through `WithTelemetryOptions`. In the sample, `OMNY_TRACE_SAMPLING_RATE` overrides the default of `0.1`. The local .NET and Node servers use the Aspire dashboard's OTLP endpoint and parent-based ratio sampling. The exported manifest carries the same rate to Pulumi. The outbox stores W3C trace context for correlation across dispatch and consumption.
+
+AWS defaults to the ARM64 ADOT collector extension and exports sampled spans to X-Ray. Include [collector.yaml](../deploy/collector.yaml) at the root of both Lambda ZIPs. Both functions use the local OTLP HTTP receiver, and the deployment grants the X-Ray exporter write permissions. Set `OMNY_ADOT_COLLECTOR_LAYER_ARN` when using a different collector version or account/partition. Lambda tracing requires outbound connectivity to X-Ray, including from a VPC. The Worker uses Cloudflare's observability configuration independently of AWS.

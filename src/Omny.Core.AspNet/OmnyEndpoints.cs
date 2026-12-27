@@ -6,14 +6,17 @@ using HttpMethod = Omny.Core.Web.HttpMethod;
 
 namespace Omny.Core.AspNet;
 
+public delegate ValueTask<string?> ApiAuthentication(ApiRequest request, CancellationToken cancellationToken);
+
 public delegate ValueTask<bool> ApiAuthorization(ApiRequest request, CancellationToken cancellationToken);
 
 public static class OmnyEndpoints
 {
-    public static IHttpEndpoints MapOmnyApis(this IEndpointRouteBuilder endpoints, ApiAuthorization? authorize = null) =>
-        new AspNetEndpoints(endpoints, authorize);
+    public static IHttpEndpoints MapOmnyApis(this IEndpointRouteBuilder endpoints, ApiAuthorization? authorize = null,
+        ApiAuthentication? authenticate = null) => new AspNetEndpoints(endpoints, authorize, authenticate);
 
-    private sealed class AspNetEndpoints(IEndpointRouteBuilder endpoints, ApiAuthorization? authorize) : IHttpEndpoints
+    private sealed class AspNetEndpoints(IEndpointRouteBuilder endpoints, ApiAuthorization? authorize,
+        ApiAuthentication? authenticate) : IHttpEndpoints
     {
         public void Map(string pattern, HttpMethod methods, bool requireAuthorization, ApiHandler handler)
         {
@@ -30,11 +33,16 @@ public static class OmnyEndpoints
                     RequestId = context.TraceIdentifier,
                     EventSourceId = context.Features.Get<OmnyRequestIdentity>()?.EventSourceId ?? context.TraceIdentifier
                 };
-                if (requireAuthorization && (authorize is null || !await authorize(input, cancellationToken)))
+                if (requireAuthorization)
                 {
-                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                    context.Response.Headers.WWWAuthenticate = "Bearer";
-                    return;
+                    var subject = authenticate is null ? null : await authenticate(input, cancellationToken);
+                    if (subject is null && (authorize is null || !await authorize(input, cancellationToken)))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                        context.Response.Headers.WWWAuthenticate = "Bearer";
+                        return;
+                    }
+                    input = input with { UserId = subject };
                 }
 
                 using var reader = new StreamReader(request.Body, leaveOpen: true);

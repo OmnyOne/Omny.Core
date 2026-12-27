@@ -13,6 +13,13 @@ public static class TenantAuthentication
 {
     public static ApiAuthorization UseTenantOidc(this ITenantDirectory tenants, ITenantOidcProvider provider)
     {
+        var authenticate = tenants.AuthenticateTenantOidc(provider);
+        return async (request, token) => await authenticate(request, token) is not null;
+    }
+
+    public static ApiAuthentication AuthenticateTenantOidc(this ITenantDirectory tenants, ITenantOidcProvider provider,
+        bool allowLoopbackHttp = false)
+    {
         var discovery = new ConcurrentDictionary<Uri, ConfigurationManager<OpenIdConnectConfiguration>>();
         var tokenHandler = new JsonWebTokenHandler();
         return async (request, cancellationToken) =>
@@ -20,23 +27,25 @@ public static class TenantAuthentication
             if (!AuthenticationHeaderValue.TryParse(request.Authorization, out var header)
                 || !header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
                 || string.IsNullOrWhiteSpace(header.Parameter) || !tokenHandler.CanReadToken(header.Parameter))
-                return false;
+                return null;
 
             var tenant = await tenants.FindAsync(request.Host, cancellationToken);
             if (tenant is null || await provider.FindAsync(tenant, cancellationToken) is not { } oidc
-                || oidc.Issuer.Scheme != Uri.UriSchemeHttps)
-                return false;
+                || (oidc.Issuer.Scheme != Uri.UriSchemeHttps
+                    && !(allowLoopbackHttp && oidc.Issuer.Scheme == Uri.UriSchemeHttp && oidc.Issuer.IsLoopback)))
+                return null;
 
             var manager = discovery.GetOrAdd(oidc.Issuer, issuer =>
                 new ConfigurationManager<OpenIdConnectConfiguration>(
                     issuer.AbsoluteUri.TrimEnd('/') + "/.well-known/openid-configuration",
-                    new OpenIdConnectConfigurationRetriever()));
+                    new OpenIdConnectConfigurationRetriever(),
+                    new HttpDocumentRetriever { RequireHttps = issuer.Scheme == Uri.UriSchemeHttps }));
             try
             {
                 var metadata = await manager.GetConfigurationAsync(cancellationToken);
                 var issuer = oidc.Issuer.OriginalString;
                 if (!string.Equals(metadata.Issuer, issuer, StringComparison.Ordinal))
-                    return false;
+                    return null;
 
                 var result = await tokenHandler.ValidateTokenAsync(header.Parameter, new TokenValidationParameters
                 {
@@ -50,11 +59,12 @@ public static class TenantAuthentication
                 if (result.Exception is SecurityTokenSignatureKeyNotFoundException)
                     manager.RequestRefresh();
 
-                return result.IsValid;
+                return result.IsValid && result.SecurityToken is JsonWebToken token && token.Subject.Length > 0
+                    ? token.Subject : null;
             }
             catch (InvalidOperationException)
             {
-                return false; // Discovery unavailable. Protected routes fail closed.
+                return null; // Discovery unavailable. Protected routes fail closed.
             }
         };
     }

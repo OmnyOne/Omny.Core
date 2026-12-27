@@ -4,7 +4,11 @@ import { fileURLToPath } from "node:url";
 
 const apphost = fileURLToPath(new URL("../../samples/AppHost/Omny.Sample.AppHost.csproj", import.meta.url));
 const aspire = process.env.ASPIRE_CLI ?? "aspire";
-const environment = { ...process.env, OMNY_TEST_RUN_ID: process.env.OMNY_TEST_RUN_ID ?? randomUUID() };
+const environment = {
+    ...process.env,
+    OMNY_TEST_RUN_ID: process.env.OMNY_TEST_RUN_ID ?? randomUUID(),
+    OMNY_ENABLE_TEST_OIDC: process.env.OMNY_ENABLE_TEST_OIDC ?? "1"
+};
 
 let failure;
 let started = false;
@@ -15,10 +19,17 @@ try {
     started = true;
     await run(aspire, ["wait", "stack-ready", "--status", "healthy", "--timeout", "180", "--apphost", apphost]);
     const description = await run(aspire, ["describe", "--format", "Json", "--apphost", apphost], true);
-    const gateway = JSON.parse(description).resources.find(resource => resource.displayName === "stack-ready");
-    const url = gateway?.urls.find(endpoint => endpoint.name === "http")?.url;
+    const resources = JSON.parse(description).resources;
+    const endpoint = name => resources.find(resource => resource.displayName === name)
+        ?.urls.find(endpoint => endpoint.name === "http")?.url;
+    const url = endpoint("stack-ready");
     if (!url) throw new Error("Aspire did not publish the stack-ready HTTP endpoint.");
     environment.OMNY_BASE_URL = url;
+    if (environment.OMNY_ENABLE_TEST_OIDC === "1") {
+        const issuer = endpoint("test-oidc");
+        if (!issuer) throw new Error("Aspire did not publish the test OIDC endpoint.");
+        environment.OMNY_OIDC_URL = issuer;
+    }
 
     await run(process.execPath, ["node_modules/@playwright/test/cli.js", "test", ...process.argv.slice(2)]);
 } catch (error) {

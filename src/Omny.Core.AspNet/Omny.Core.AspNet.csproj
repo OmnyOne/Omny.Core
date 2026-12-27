@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="../Omny.Core.Tenancy/Omny.Core.Tenancy.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.11" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Omny.Core/Omny.Core.csproj" />
     <ProjectReference Include="../Omny.Core.Web.Abstractions/Omny.Core.Web.Abstractions.csproj" />

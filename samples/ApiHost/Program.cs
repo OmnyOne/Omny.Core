@@ -10,7 +10,10 @@ using Omny.Core.Sql.Dapper;
 using Omny.Core.Tenancy;
 using Omny.Sample.Api;
 
+using Omny.Core.Telemetry;
+
 var builder = WebApplication.CreateSlimBuilder(args);
+builder.Services.AddOmnyTracing("omny-api");
 var config = builder.Configuration;
 var deploymentTenants = JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?? "{}", HostJson.Default.DictionaryStringTenantSettings)
     ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain.");
@@ -45,6 +48,7 @@ if (!aws)
 }
 
 var app = builder.Build();
+app.UseOmnyRequestIdentity(aws);
 if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
 {
     var expected = Encoding.UTF8.GetBytes(originSecret);
@@ -70,7 +74,6 @@ if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
         await next(context);
     });
 }
-app.UseOmnyRequestIdentity(aws);
 app.Use(async (context, next) =>
 {
     try
@@ -95,7 +98,11 @@ app.Use(async (context, next) =>
         }
     }
 });
-var endpoints = app.MapOmnyApis(tenants.UseTenantOidc(new ConfiguredOidc(config, deploymentTenants.Values)));
+var testOidc = builder.Environment.IsDevelopment() && config["OMNY_TEST_OIDC_ISSUER"] is not null;
+if (testOidc)
+    app.MapGet("/auth/test-callback", (RequestDelegate)(context => context.Response.WriteAsync("Test sign-in complete.")));
+var endpoints = app.MapOmnyApis(authenticate:
+    tenants.AuthenticateTenantOidc(new ConfiguredOidc(config, deploymentTenants.Values, testOidc), testOidc));
 StatusApiOmnyEndpoints.Map(endpoints);
 VisitsApiOmnyEndpoints.Map(endpoints, visits);
 
@@ -126,11 +133,15 @@ internal sealed record TenantSettings(string Id, string? Issuer, string? Audienc
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal partial class HostJson : JsonSerializerContext;
 
-internal sealed class ConfiguredOidc(IConfiguration configuration, IEnumerable<TenantSettings> deploymentTenants)
+internal sealed class ConfiguredOidc(IConfiguration configuration, IEnumerable<TenantSettings> deploymentTenants,
+    bool testOidc)
     : ITenantOidcProvider
 {
     public ValueTask<TenantOidc?> FindAsync(Tenant tenant, CancellationToken cancellationToken)
     {
+        if (testOidc && (tenant.Id is "sample" or "sample-alternate")
+            && Uri.TryCreate(configuration["OMNY_TEST_OIDC_ISSUER"], UriKind.Absolute, out var local))
+            return ValueTask.FromResult<TenantOidc?>(new(local, "omny-api"));
         var section = configuration.GetSection("Omny:Oidc").GetSection(tenant.Id);
         var deployment = deploymentTenants.FirstOrDefault(candidate => candidate.Id == tenant.Id);
         return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? deployment?.Issuer, UriKind.Absolute, out var issuer)

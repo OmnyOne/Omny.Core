@@ -5,7 +5,7 @@ type Handler = { events: string[]; zip?: string };
 
 export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<string>,
     vpcConfig: aws.types.input.lambda.FunctionVpcConfig | undefined, overrides: pulumi.Input<string>,
-    telemetry: { layers: string[]; variables: Record<string, string> }) {
+    telemetry: { layers: pulumi.Input<string>[]; variables: Record<string, string> }) {
     const artifact = process.env.OMNY_EVENT_LAMBDA_ZIP;
     if (!artifact) throw new Error("Set OMNY_EVENT_LAMBDA_ZIP to the native event handler archive.");
     const configured: Record<string, Handler> = JSON.parse(process.env.OMNY_EVENT_HANDLERS ?? "{}");

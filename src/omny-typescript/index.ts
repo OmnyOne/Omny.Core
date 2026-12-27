@@ -13,11 +13,11 @@ export async function tenantDatabase(tenant: Tenant, env: Environment, lookup?: 
     return connection;
 }
 
-export type ApiContext = { request: Request; tenant: Tenant };
+export type ApiContext = { request: Request; tenant: Tenant; userId?: string };
 export type ApiHandler = (context: ApiContext) => Response | Promise<Response>;
 export type TenantAuthorization = {
     oidc: Lookup<Oidc>;
-    verifyBearer: (token: string, oidc: Oidc) => Promise<boolean>;
+    verifyBearer: (token: string, oidc: Oidc) => Promise<boolean | string>;
 };
 
 export function defineApi(method: string, path: string, handle: ApiHandler, options: { public?: boolean } = {}) {
@@ -38,14 +38,17 @@ export function createApi(domains: ReadonlyMap<string, Tenant>, api: ReturnType<
         if (!route) return new Response("Not found", { status: 404 });
         const tenant = tenantFor(url, domains);
         if (!tenant) return new Response("Unknown tenant", { status: 404 });
+        let userId: string | undefined;
         if (!route.public) {
             const bearer = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
             const oidc = bearer ? await auth?.oidc(tenant) : undefined;
-            if (!auth || !bearer || !oidc || !await auth.verifyBearer(bearer, oidc)) {
+            const verified = auth && bearer && oidc ? await auth.verifyBearer(bearer, oidc) : false;
+            if (!verified) {
                 return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer" } });
             }
+            userId = typeof verified === "string" ? verified : undefined;
         }
-        return route.handle({ request, tenant });
+        return route.handle({ request, tenant, userId });
     };
 }
 

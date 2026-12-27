@@ -71,8 +71,9 @@ public sealed class PostgresEvents(ITransactionalSql sql)
                 {
                     await transport.SendAsync(envelope, token);
                 }
-                catch (Exception) when (!token.IsCancellationRequested)
+                catch (Exception error) when (!token.IsCancellationRequested)
                 {
+                    activity?.SetStatus(ActivityStatusCode.Error, error.GetType().Name);
                     // Keep the row pending and move it behind previously unattempted rows.
                     await session.ExecuteAsync(database, new("""
                         UPDATE omny_outbox SET last_attempt_at = now(), attempts = attempts + 1 WHERE id = @id

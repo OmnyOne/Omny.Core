@@ -43,13 +43,17 @@ The checked-in sample enables cache containers with `OMNY_ENABLE_CACHES=1`. Set 
 ```sh
 dotnet build src/Omny.Core.slnx
 dotnet run --project tests/Omny.Core.Routing.Tests --no-build
+npm ci --prefix samples/TestOidc
+npm ci --prefix samples/TypeScript
 cd tests/e2e
 npm ci
 npx playwright install chromium
-npm test
+OMNY_ENABLE_TYPESCRIPT=1 npm test
 ```
 
-The npm runner starts the AppHost with Aspire, waits for `stack-ready` to be healthy, runs the TypeScript Playwright suite, and stops the AppHost. Each invocation passes a generated `OMNY_TEST_RUN_ID` for a separate PostgreSQL database. Use `ASPIRE_CLI` to select a different Aspire CLI binary. Set `OMNY_ASPIRE_NO_BUILD=1` after an explicit build to reuse its outputs.
+The runner starts an isolated Aspire AppHost, waits for `stack-ready`, discovers the assigned URL, and stops the AppHost on completion. The local OIDC fixture signs in Alice and Bob with authorization code and PKCE. The visit-book sample verifies both the committed visit and its asynchronous outbox receipt.
+
+Set `OMNY_VIDEO=all` to keep all browser recordings or `OMNY_VIDEO=failure` to keep failed recordings. Add `OMNY_DEMO=1` to create the annotated PNG and WebM alongside the test results. See [sample testing and packaging](docs/testing.md).
 
 ## Run the SharpFlare Worker locally
 

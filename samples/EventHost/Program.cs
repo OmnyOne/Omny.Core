@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Omny.Core.Telemetry;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Amazon.Lambda.Core;
@@ -19,11 +21,15 @@ var databases = new TenantDatabases(primary, (tenant, _) => ValueTask.FromResult
 var events = new PostgresEvents(new PostgresSql(databases));
 var statements = new VisitStatements();
 var consumer = Environment.GetEnvironmentVariable("OMNY_EVENT_CONSUMER") ?? "default";
+using var tracer = OmnyTracing.CreateOmnyTracer($"omny-event-{consumer}");
 using var sqs = new AmazonSQSClient();
 var transport = SqsEvents.FromEnvironment(sqs);
 
 async Task<BatchResponse> HandleAsync(Invocation request, ILambdaContext context)
 {
+    using var activity = DurableEvents.Tracing.StartActivity(consumer == "recovery" ? "outbox recovery" : "sqs batch",
+        ActivityKind.Consumer);
+    activity?.SetTag("faas.invocation_id", context.AwsRequestId);
     using var timeout = new CancellationTokenSource(
         context.RemainingTime > TimeSpan.FromMilliseconds(500)
             ? context.RemainingTime - TimeSpan.FromMilliseconds(500) : TimeSpan.Zero);
@@ -74,10 +80,14 @@ async Task<BatchResponse> HandleAsync(Invocation request, ILambdaContext context
 using var bootstrap = LambdaBootstrapBuilder.Create<Invocation, BatchResponse>(HandleAsync, new SourceGeneratorLambdaJsonSerializer<LambdaJson>()).Build();
 await bootstrap.RunAsync();
 
-internal sealed record Invocation([property: JsonPropertyName("Records")] QueueMessage[]? Records, bool Recover = false);
-internal sealed record QueueMessage(string MessageId, string Body);
-internal sealed record BatchFailure(string ItemIdentifier);
-internal sealed record BatchResponse(BatchFailure[] BatchItemFailures);
+internal sealed record Invocation(
+    [property: JsonPropertyName("Records")] QueueMessage[]? Records,
+    [property: JsonPropertyName("recover")] bool Recover = false);
+internal sealed record QueueMessage(
+    [property: JsonPropertyName("messageId")] string MessageId,
+    [property: JsonPropertyName("body")] string Body);
+internal sealed record BatchFailure([property: JsonPropertyName("itemIdentifier")] string ItemIdentifier);
+internal sealed record BatchResponse([property: JsonPropertyName("batchItemFailures")] BatchFailure[] BatchItemFailures);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Invocation))]

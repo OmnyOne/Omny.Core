@@ -9,7 +9,10 @@ const target = process.env.OMNY_DEPLOY_TARGET ?? "aws";
 if (target !== "aws" && target !== "cloudflare") throw new Error("OMNY_DEPLOY_TARGET must be aws or cloudflare.");
 
 type Route = { Origin: string; Pattern: string; Frontend: boolean };
-const routes = JSON.parse(readFileSync(required("OMNY_ROUTE_MANIFEST"), "utf8")) as Route[];
+const manifest = JSON.parse(readFileSync(required("OMNY_ROUTE_MANIFEST"), "utf8")) as
+    Route[] | { Routes: Route[]; TraceSamplingRate: number };
+const routes = Array.isArray(manifest) ? manifest : manifest.Routes;
+const samplingRate = Array.isArray(manifest) ? 0.1 : manifest.TraceSamplingRate;
 const fallback = routes.find(route => route.Pattern === "/**" && route.Frontend);
 const apiRoutes = routes.filter(route => !route.Frontend);
 if (!fallback || !apiRoutes.length || routes.some(route => route.Frontend && route !== fallback)
@@ -51,15 +54,30 @@ function deployAws() {
             ? "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
             : "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
     });
-    const outbox = addEventDelivery(role, database, vpcConfig, config.getSecret("tenantDatabases") ?? "{}",
-        { layers: [], variables: {} });
+    const region = aws.getRegionOutput().region;
+    const layer = process.env.OMNY_ADOT_COLLECTOR_LAYER_ARN ??
+        pulumi.interpolate`arn:aws:lambda:${region}:901920570463:layer:aws-otel-collector-arm64-ver-1-166-0:1`;
+    const telemetry = {
+        layers: [layer],
+        variables: {
+            OMNY_TRACE_SAMPLING_RATE: String(samplingRate),
+            OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4318",
+            OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
+            OPENTELEMETRY_COLLECTOR_CONFIG_URI: "/var/task/collector.yaml"
+        }
+    };
+    const tracePolicy = new aws.iam.RolePolicyAttachment("api-tracing", {
+        role: role.name, policyArn: "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
+    });
+    const outbox = addEventDelivery(role, database, vpcConfig, config.getSecret("tenantDatabases") ?? "{}", telemetry);
     const lambda = new aws.lambda.Function("api", {
         role: role.arn,
         runtime: "dotnet10",
         handler: "run.sh",
         architectures: ["arm64"],
         code: new pulumi.asset.FileArchive(artifact),
-        layers: [adapter],
+        layers: [adapter, ...telemetry.layers],
+        tracingConfig: { mode: "Active" },
         timeout: 15,
         memorySize: 512,
         vpcConfig,
@@ -69,10 +87,12 @@ function deployAws() {
             AWS_LWA_READINESS_CHECK_PATH: "/_omny/lambda",
             ASPNETCORE_HTTP_PORTS: "8080",
             ...outbox.variables,
+            ...telemetry.variables,
+            OTEL_SERVICE_NAME: "omny-api",
             OMNY_ORIGIN_SECRET: originSecret,
             OMNY_TENANTS_JSON: tenantConfiguration
         } }
-    }, { dependsOn: [executionPolicy, outbox.apiSend] });
+    }, { dependsOn: [executionPolicy, outbox.apiSend, tracePolicy] });
 
     const api = new aws.apigatewayv2.Api("api-http", { protocolType: "HTTP" });
     const integration = new aws.apigatewayv2.Integration("api-integration", {

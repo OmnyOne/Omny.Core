@@ -13,6 +13,7 @@ public sealed record VisitRecorded(Tenant Tenant, string Id, string Name);
 
 public sealed record Visit(string Id, string Name);
 public sealed record VisitReceipt(string SourceId);
+public sealed record SessionInfo(bool Authenticated, string? UserId);
 
 public interface IVisitWriter
 {
@@ -59,7 +60,7 @@ public sealed class VisitsApi(ITenantDirectory tenants, ISql database, IVisitSta
 
     [WebApi(Route: "/auth/session")]
     public ValueTask<ApiResponse> Session(ApiRequest request, CancellationToken cancellationToken) =>
-        ValueTask.FromResult(ApiResponse.Json("""{"authenticated":true}"""));
+        ValueTask.FromResult(ApiResponse.Json(JsonSerializer.Serialize(new SessionInfo(true, request.UserId), VisitJson.Default.SessionInfo)));
 
     [WebApi(HttpMethod.Get, "/api/visits/{id}/receipt", false)]
     public async ValueTask<ApiResponse> Receipt(ApiRequest request, CancellationToken cancellationToken)
@@ -89,12 +90,13 @@ public sealed class VisitEvents(ISql sql, IVisitStatements statements)
     }
 
     public static EventEnvelope CreateEnvelope(VisitRecorded visit, string sourceId) =>
-        DurableEvents.Create("visits.recorded.v1", sourceId, visit.Tenant.Id, visit, VisitJson.Default.VisitRecorded);
+        DurableEvents.Create(VisitRecordedOmnyEvent.Name, sourceId, visit.Tenant.Id, visit, VisitJson.Default.VisitRecorded);
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Visit))]
 [JsonSerializable(typeof(Visit[]))]
 [JsonSerializable(typeof(VisitReceipt))]
+[JsonSerializable(typeof(SessionInfo))]
 [JsonSerializable(typeof(VisitRecorded))]
 internal partial class VisitJson : JsonSerializerContext;

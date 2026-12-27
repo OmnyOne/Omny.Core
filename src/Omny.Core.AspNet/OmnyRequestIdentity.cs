@@ -30,8 +30,8 @@ public static class OmnyRequestIdentityExtensions
             using var context = JsonDocument.Parse(header);
             return context.RootElement.ValueKind == JsonValueKind.Object
                 && context.RootElement.TryGetProperty("request_id", out var requestId)
-                && requestId.ValueKind == JsonValueKind.String && Guid.TryParse(requestId.GetString(), out var id)
-                ? id.ToString("D") : null;
+                && requestId.ValueKind == JsonValueKind.String && requestId.GetString() is { Length: > 0 and <= 128 } id
+                ? id : null;
         }
         catch (JsonException)
         {

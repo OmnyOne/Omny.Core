@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../../tests/e2e/fixtures.ts";
+import { openVisitBook, signVisitBook } from "./visit-scenario.ts";
 
 test("a Blazor submission is stored by the generated event handler", async ({ page, request }) => {
     const name = `Visitor ${randomUUID()}`;
-    await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Visit book" })).toBeVisible();
-    await page.getByRole("textbox", { name: "Name" }).fill(name);
-    await page.getByRole("button", { name: "Sign the visit book" }).click();
-    await expect(page.getByRole("list", { name: "Visits" }).getByText(name, { exact: true })).toBeVisible();
+    await openVisitBook(page);
+    await expect(await signVisitBook(page, name)).toBeVisible();
     await page.reload();
     await expect(page.getByText(name, { exact: true })).toBeVisible();
     const response = await request.get("/api/visits");
@@ -25,13 +23,6 @@ test("gateway forwards API and auth paths and rejects an unknown tenant", async 
     expect((await request.get("/api")).status()).toBe(404);
     expect((await request.get("/api/visits", { headers: { Host: "unknown.example" } })).status()).toBe(404);
     expect((await request.post("/api/visits", { data: " " })).status()).toBe(400);
-});
-
-test("TypeScript receives the Postgres URL through Aspire", async ({ request }) => {
-    test.skip(process.env.OMNY_ENABLE_TYPESCRIPT !== "1", "The TypeScript resource is optional.");
-    const response = await request.get("/typescript/status");
-    expect(response.ok()).toBeTruthy();
-    expect(await response.json()).toEqual({ tenant: "sample", databaseConfigured: true });
 });
 
 test("a committed visit reaches the durable handler with the request source ID", async ({ request }) => {

@@ -1,12 +1,29 @@
 using Omny.Core.Aspire;
+using Aspire.Hosting.ApplicationModel;
+using System.Globalization;
 
 var builder = DistributedApplication.CreateBuilder(args);
+IResourceBuilder<ExecutableResource>? oidc = null;
+if (builder.Configuration["OMNY_ENABLE_TEST_OIDC"] == "1")
+{
+    oidc = builder.AddExecutable("test-oidc", "npm", "../TestOidc", "run", "dev")
+        .WithHttpEndpoint(name: "http", env: "PORT")
+        .WithHttpHealthCheck("/.well-known/openid-configuration", endpointName: "http");
+    oidc.WithEnvironment("OMNY_TEST_OIDC_ISSUER", oidc.GetEndpoint("http"));
+}
 var stack = builder.AddOmnyApp()
     .WithCSharpWebApplication("ui", ["/**"], "../Blazor/Omny.Sample.Blazor.csproj", options => options.IsFrontend = true)
     .WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"], "../ApiHost/Omny.Sample.ApiHost.csproj", options =>
     {
+        if (oidc is not null)
+            options.EnvironmentReferences["OMNY_TEST_OIDC_ISSUER"] = ReferenceExpression.Create($"{oidc.GetEndpoint("http")}");
         options.Environment["Omny__Domains__localhost"] = "sample";
         options.Environment["Omny__Domains__127.0.0.1"] = "sample-alternate";
+    })
+    .WithTelemetryOptions(telemetry =>
+    {
+        if (builder.Configuration["OMNY_TRACE_SAMPLING_RATE"] is { } rate)
+            telemetry.TraceSamplingRate = double.Parse(rate, CultureInfo.InvariantCulture);
     })
     .WithPostgresOptions(postgres =>
     {
@@ -24,9 +41,15 @@ if (builder.Configuration["OMNY_ENABLE_CACHES"] == "1")
     });
 
 if (builder.Configuration["OMNY_ENABLE_TYPESCRIPT"] == "1")
-    stack.WithTypeScriptWebApplication("typescript", ["/typescript/*"], "../TypeScript");
+    stack.WithTypeScriptWebApplication("typescript", ["/typescript/*"], "../TypeScript", options =>
+    {
+        if (oidc is not null)
+            options.EnvironmentReferences["OMNY_TEST_OIDC_ISSUER"] = ReferenceExpression.Create($"{oidc.GetEndpoint("http")}");
+    });
 
-stack.WithGateway("../../src/Omny.Core.Gateway/Omny.Core.Gateway.csproj",
+var gateway = stack.WithGateway("../../src/Omny.Core.Gateway/Omny.Core.Gateway.csproj",
     int.TryParse(builder.Configuration["OMNY_GATEWAY_PORT"], out var port) ? port : null);
+if (oidc is not null)
+    gateway.WaitFor(oidc);
 if (builder.Configuration["OMNY_EXPORT_ROUTES_ONLY"] != "1")
     builder.Build().Run();
