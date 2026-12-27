@@ -12,11 +12,14 @@ if (builder.Configuration["OMNY_ENABLE_TEST_OIDC"] == "1")
     oidc.WithEnvironment("OMNY_TEST_OIDC_ISSUER", oidc.GetEndpoint("http"));
 }
 var stack = builder.AddOmnyApp()
+    .WithFlociAws()
     .WithCSharpWebApplication("ui", ["/**"], "../Blazor/Omny.Sample.Blazor.csproj", options => options.IsFrontend = true)
     .WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"], "../ApiHost/Omny.Sample.ApiHost.csproj", options =>
     {
         if (oidc is not null)
             options.EnvironmentReferences["OMNY_TEST_OIDC_ISSUER"] = ReferenceExpression.Create($"{oidc.GetEndpoint("http")}");
+        if (builder.ExecutionContext.IsRunMode)
+            options.Environment["OMNY_SQS_LOCAL_QUEUE_NAME"] = "omny-visits";
         options.Environment["Omny__Domains__localhost"] = "sample";
         options.Environment["Omny__Domains__127.0.0.1"] = "sample-alternate";
     })

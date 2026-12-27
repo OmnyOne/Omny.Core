@@ -44,9 +44,11 @@ public static class OmnyAppExtensions
 
 public sealed class OmnyApp(IDistributedApplicationBuilder builder)
 {
+    private const string FlociRegion = "us-east-1";
     private readonly List<Application> applications = [];
     private PostgresOptions? postgres;
     private CacheOptions? cache;
+    private bool emulateAws;
     private TelemetryOptions telemetry = new();
     private IResourceBuilder<IResourceWithConnectionString>? externalUri;
 
@@ -97,6 +99,12 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         return this;
     }
 
+    public OmnyApp WithFlociAws()
+    {
+        emulateAws = true;
+        return this;
+    }
+
     public OmnyApp WithTelemetryOptions(Action<TelemetryOptions> configure)
     {
         var options = new TelemetryOptions();
@@ -133,7 +141,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
                 .WithEnvironment($"Omny__Routes__{i}__Pattern", routes[i].Pattern);
         }
         ConfigurePostgres();
-        ConfigureCaches(gateway);
+        ConfigureLocalServices(gateway);
         if (builder.Configuration["OMNY_ROUTE_MANIFEST"] is { Length: > 0 } manifest)
             File.WriteAllText(ProjectPath(manifest), JsonSerializer.Serialize(new DeploymentManifest(routes, telemetry.TraceSamplingRate)));
         return gateway;
@@ -207,26 +215,29 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         }
     }
 
-    private void ConfigureCaches(IResourceBuilder<ProjectResource> gateway)
+    private void ConfigureLocalServices(IResourceBuilder<ProjectResource> gateway)
     {
-        if (cache is null)
-            return;
-        var enabled = new[] { cache.PersistentCache, cache.TemporaryCache };
+        var serverApps = applications.Where(app => !app.IsFrontend).ToArray();
+        var enabled = new[] { cache?.PersistentCache, cache?.TemporaryCache };
         if (enabled.Contains(CacheType.Redis))
         {
             var redis = builder.AddRedis("redis");
             gateway.WaitFor(redis);
-            foreach (var app in applications.Where(app => !app.IsFrontend))
+            foreach (var app in serverApps)
                 app.SetEnvironment("OMNY_REDIS", redis.Resource.UriExpression);
         }
-        if (enabled.Contains(CacheType.DynamoDB))
+
+        var usesDynamo = enabled.Contains(CacheType.DynamoDB);
+        if (builder.ExecutionContext.IsRunMode && (emulateAws || usesDynamo))
         {
-            var dynamo = builder.AddContainer("dynamodb", "amazon/dynamodb-local", "2.6.1")
-                .WithArgs("-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb")
-                .WithHttpEndpoint(targetPort: 8000, name: "http");
-            gateway.WaitFor(dynamo);
-            foreach (var app in applications.Where(app => !app.IsFrontend))
-                app.SetEnvironment("OMNY_DYNAMODB_ENDPOINT", ReferenceExpression.Create($"{dynamo.GetEndpoint("http")}"));
+            var floci = builder.AddFlociAws("floci", defaultRegion: FlociRegion).WithImageTag("2.7.0");
+            gateway.WaitFor(floci);
+            foreach (var app in serverApps)
+            {
+                app.ConnectAws(floci);
+                if (usesDynamo)
+                    app.SetEnvironment("OMNY_DYNAMODB_ENDPOINT", ReferenceExpression.Create($"{floci.Resource.PrimaryEndpoint}"));
+            }
         }
     }
 
@@ -247,7 +258,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         EndpointReference endpoint, IResourceBuilder<T> resource,
         Action<IResourceBuilder<IResourceWithConnectionString>, string> connect,
         Action<IResourceBuilder<ProjectResource>> waitForMigration)
-        where T : class, IResourceWithEnvironment, IResourceWithEndpoints
+        where T : class, IResourceWithEnvironment, IResourceWithEndpoints, IResourceWithWaitSupport
     {
         var health = options.HealthPath ?? (options.IsFrontend ? "/" : "/health/ready");
         foreach (var (key, value) in options.Environment)
@@ -263,6 +274,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             throw new ArgumentException("Use literal routes, prefix routes ending in /*, or /**.", nameof(patterns));
         applications.Add(new(name, normalized, options.IsFrontend, health, endpoint, gateway => gateway.WaitFor(resource), connect, waitForMigration,
             (key, value) => resource.WithEnvironment(key, value),
+            emulator => resource.WithReference(emulator).WithEnvironment("AWS_REGION", FlociRegion)
+                .WaitFor(emulator),
             sampling => resource.WithEnvironment("OMNY_TRACE_SAMPLING_RATE", sampling)
                 .WithEnvironment("OTEL_SERVICE_NAME", name)
                 .WithOtlpExporterIfEndpointAvailable(OtlpProtocol.HttpProtobuf)));
@@ -285,7 +298,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
 
     private sealed record Application(string Name, string[] Patterns, bool IsFrontend, string HealthPath, EndpointReference Endpoint,
         Action<IResourceBuilder<ProjectResource>> AddGatewayWait, Action<IResourceBuilder<IResourceWithConnectionString>, string> Connect,
-        Action<IResourceBuilder<ProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment, Action<string> ConfigureTracing);
+        Action<IResourceBuilder<ProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment,
+        Action<IResourceBuilder<FlociAwsContainerResource>> ConnectAws, Action<string> ConfigureTracing);
 
     private sealed record DeploymentManifest(Route[] Routes, double TraceSamplingRate);
 

@@ -39,12 +39,17 @@ var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
 using var sqs = config["OMNY_SQS_DEFAULT_QUEUE"] is not null ? new AmazonSQSClient() : null;
 if (aws && sqs is null)
     throw new InvalidOperationException("Configure SQS for the Lambda outbox.");
-IEventTransport transport = sqs is null ? new LocalEvents(events, statements) : SqsEvents.FromEnvironment(sqs);
+using var localQueue = !aws && config["OMNY_SQS_LOCAL_QUEUE_NAME"] is { Length: > 0 } queueName
+    ? new FlociOutboxQueue(config, queueName, events, statements)
+    : null;
+IEventTransport transport = localQueue is not null ? localQueue
+    : sqs is not null ? SqsEvents.FromEnvironment(sqs)
+    : new LocalEvents(events, statements);
 if (!aws)
 {
     builder.Services.AddSingleton<IHostedService>(services => new LocalOutboxPump(events, transport,
         [new Tenant(""), .. config.GetSection("Omny:TenantDatabases").GetChildren().Select(item => new Tenant(item.Key))],
-        services.GetRequiredService<ILogger<LocalOutboxPump>>()));
+        localQueue, services.GetRequiredService<ILogger<LocalOutboxPump>>()));
 }
 
 var app = builder.Build();
@@ -116,9 +121,10 @@ app.MapGet("/health/ready", (RequestDelegate)(async context =>
             return;
         }
         await sql.CheckAsync("SELECT 1 FROM visits WHERE 1 = 0", context.RequestAborted);
-        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.StatusCode = localQueue is null || await localQueue.IsHealthyAsync(context.RequestAborted)
+            ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable;
     }
-    catch (Exception exception) when (exception is Npgsql.NpgsqlException or TimeoutException)
+    catch (Exception exception) when (exception is Npgsql.NpgsqlException or Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
     {
         context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
     }

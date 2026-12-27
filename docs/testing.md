@@ -14,7 +14,7 @@ The test OIDC fixture runs on loopback in Aspire and serves signed test tokens f
 
 The demo calls the same visit-book actions as the browser test and uses `page.screencast` for the chapter card, action overlays, and video. It attaches the annotated PNG and WebM to the Playwright result. Browser recordings and demo artifacts go under `tests/e2e/test-results`.
 
-The sample API integration test checks transaction rollback, delivery retry, sent state, consumer deduplication, and source correlation. Set `OMNY_DATABASE` to a migrated disposable PostgreSQL database and run `dotnet run --project samples/Api.Tests`. Set `OMNY_TEST_SQS_ENDPOINT` to a local SQS emulator URL to additionally verify routing through the AWS SDK. The browser suite uses the PostgreSQL outbox and a local consumer.
+The sample API integration test checks transaction rollback, delivery retry, sent state, consumer deduplication, and source correlation. Set `OMNY_DATABASE` to a migrated disposable PostgreSQL database and run `dotnet run --project samples/Api.Tests`. To verify SQS queue routing through the AWS SDK, set `OMNY_TEST_SQS_ENDPOINT` to the `floci` HTTP endpoint shown in the Aspire dashboard. The browser suite sends the PostgreSQL outbox through Floci SQS. A local consumer receives each message and runs the same durable sample handler as the production Lambda.
 
 ## Build distributable artifacts locally
 

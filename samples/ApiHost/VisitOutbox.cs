@@ -20,13 +20,26 @@ internal sealed class LocalEvents(PostgresEvents events, IVisitStatements statem
 }
 
 internal sealed class LocalOutboxPump(PostgresEvents events, IEventTransport transport, Tenant[] databases,
-    ILogger<LocalOutboxPump> logger) : BackgroundService
+    FlociOutboxQueue? queue, ILogger<LocalOutboxPump> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var ticks = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
         while (await ticks.WaitForNextTickAsync(stoppingToken))
         {
+            if (queue is not null)
+            {
+                try
+                {
+                    await queue.EnsureCreatedAsync(stoppingToken);
+                    await queue.ConsumePendingAsync(stoppingToken);
+                }
+                catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogWarning(error, "Local SQS polling failed.");
+                }
+            }
+
             foreach (var database in databases)
             {
                 try

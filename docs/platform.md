@@ -14,7 +14,7 @@ The TypeScript modules in `src/omny-typescript` provide explicit route and event
 
 `WithCSharpWebApplication` and `WithTypeScriptWebApplication` add HTTP resources. `WithGateway` materializes the SQL, cache, and routing model. Routes accept literal paths, prefix paths ending in `/*`, and one frontend fallback `/**`. Declare `/api` as well as `/api/*` when the prefix's bare path belongs to that API. The deployment manifest carries the same ordered declarations. Keep public paths lowercase while matching differences between YARP, CloudFront, and Cloudflare are investigated.
 
-The `stack-ready` resource's `/_omny/ready` probes frontend and API health. The ASP.NET Core API becomes healthy when it can open the primary database, query the migration ledger, and access the visits table. With cache options enabled, Aspire also waits for the cache resources to start. The gateway and server-side hosts receive resource configuration through environment variables. The browser receives relative API paths so the origin remains the gateway or CDN.
+The `stack-ready` resource's `/_omny/ready` probes frontend and API health. The ASP.NET Core API becomes healthy when it can open the primary database, query the migration ledger, and access the visits table. The sample also checks its Floci SQS queue. With cache options enabled, Aspire waits for Redis and exposes DynamoDB through the same Floci resource. The gateway and server-side hosts receive resource configuration through environment variables. The browser receives relative API paths so the origin remains the gateway or CDN.
 
 | Setting | Meaning |
 | --- | --- |
@@ -25,7 +25,11 @@ The `stack-ready` resource's `/_omny/ready` probes frontend and API health. The 
 | `OMNY_DATABASE` | Resolved Npgsql connection injected into C# hosts. Standalone C# hosts may also use `ConnectionStrings__omny-db`. |
 | `OMNY_DATABASE_URL` | Resolved PostgreSQL URL for TypeScript, or a secret/binding lookup for a Worker that connects to PostgreSQL. |
 | `OMNY_REDIS` | Redis URI when the local cache integration is enabled. |
-| `OMNY_DYNAMODB_ENDPOINT` | Local DynamoDB endpoint when enabled. The emulator is disposable. |
+| `AWS_ENDPOINT_URL` | Floci endpoint injected into backend resources by `WithFlociAws()`, with test credentials and a region. |
+| `OMNY_DYNAMODB_ENDPOINT` | The same Floci endpoint when a cache option selects DynamoDB. |
+| `OMNY_SQS_LOCAL_QUEUE_NAME` | The sample queue to create and poll in Floci during local development. |
+
+Floci data is disposable across AppHost runs. The deployed stack uses AWS SQS and Lambda as defined by Pulumi.
 
 The external settings also accept Aspire’s `ConnectionStrings:omny-external`, `ConnectionStrings:omny-admin`, and `ConnectionStrings:omny-external-url` configuration keys. The managed Postgres resource creates the database. The same migration executable runs on a managed or external target. On an external server with an admin connection, it serializes creation across processes, creates the named DB if absent, and runs the scripts on it. Without the admin connection it expects the target database to exist and the target role to have migration rights. With separate admin and application users, the operator must grant database, schema, table, and ledger permissions through the site's role policy. External per-run databases require the admin connection. They stay on that server until an operator or CI retention policy removes them.
 

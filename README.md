@@ -12,10 +12,11 @@ Use a current .NET 10 SDK or .NET 11, Aspire CLI 13.6 or later, Node.js 24+, and
 OMNY_GATEWAY_PORT=5080 aspire run --apphost samples/AppHost/Omny.Sample.AppHost.csproj
 ```
 
-Open `http://localhost:5080`. Aspire starts PostgreSQL, runs the SQL migrations, and routes the frontend and the API through `stack-ready`. The dashboard lists each resource and its logs. See the [sample AppHost](samples/AppHost/Program.cs).
+Open `http://localhost:5080`. Aspire starts PostgreSQL and Floci, runs the SQL migrations, and routes the frontend and the API through `stack-ready`. The sample sends outbox events through Floci SQS. The dashboard lists each resource and its logs. See the [sample AppHost](samples/AppHost/Program.cs).
 
 ```csharp
 var stack = builder.AddOmnyApp()
+    .WithFlociAws()
     .WithCSharpWebApplication("ui", ["/**"], "../Blazor/Omny.Sample.Blazor.csproj",
         options => options.IsFrontend = true)
     .WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"],
@@ -36,7 +37,7 @@ var stack = builder.AddOmnyApp()
 stack.WithGateway("../../src/Omny.Core.Gateway/Omny.Core.Gateway.csproj");
 ```
 
-The checked-in sample enables cache containers with `OMNY_ENABLE_CACHES=1`. Set `OMNY_ENABLE_TYPESCRIPT=1` to add the Node sample at `/typescript/status`. Its response reports whether Aspire supplied the PostgreSQL URL.
+Set `OMNY_ENABLE_CACHES=1` to add Redis and expose DynamoDB through the same Floci instance. Set `OMNY_ENABLE_TYPESCRIPT=1` to add the Node sample at `/typescript/status`. Its response reports whether Aspire supplied the PostgreSQL URL.
 
 ## Test
 
