@@ -60,6 +60,15 @@ The ASP.NET Core host reads domain data and its outbox through `OMNY_DATABASE`. 
 
 For a split visit-book installation, give the platform migration run scripts `004_tenants.sql` through `006_session_cleanup.sql`, and give the domain run scripts `001_visits.sql` through `003_scheduling.sql`. Keep the original filenames and contents so migration checksums remain valid. The standard sample runs all six scripts against one database. The TypeScript sample still uses its existing shared database configuration.
 
+Both runs can use the original scripts directory. Set `OMNY_DB_MIGRATIONS` to a comma separated list of filenames for each run:
+
+| Database | `OMNY_DB_MIGRATIONS` |
+| --- | --- |
+| Platform | `004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql` |
+| Domain | `001_visits.sql,002_outbox.sql,003_scheduling.sql` |
+
+Omit the variable to apply the entire directory. The runner validates the selection before connecting and applies selected files in filename order.
+
 For an existing database, the migration runner uses `OMNY_MIGRATION_DATABASE` when supplied, falling back to `OMNY_DATABASE`. This lets a deployment use a direct PostgreSQL connection for migrations and a pooled connection for runtime traffic. `OMNY_POSTGRES_ADMIN` continues to select the database creation path and takes precedence when set.
 
 ## Cloudflare target

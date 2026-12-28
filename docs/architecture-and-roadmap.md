@@ -297,7 +297,7 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 | Item | Progress |
 | --- | --- |
 | 1. NativeAOT | Local macOS ARM64 publish attempted. Native artifact verification remains open. |
-| 2. Database split | ASP.NET Core accepts `OMNY_PLATFORM_DATABASE` and defaults to co-location. The sample checks its domain and platform migration ledgers separately. The PostgreSQL runner accepts `OMNY_MIGRATION_DATABASE` for a direct migration connection. See [deployment](deployment.md#separate-postgresql-connections). Independent migration packaging and AppHost wiring remain open. |
+| 2. Database split | ASP.NET Core accepts `OMNY_PLATFORM_DATABASE` and defaults to co-location. The sample checks its domain and platform migration ledgers separately. The PostgreSQL runner accepts `OMNY_MIGRATION_DATABASE` for a direct migration connection. See [deployment](deployment.md#separate-postgresql-connections). The migration runner can select platform or domain scripts from one directory without changing filenames or checksums. Independent migration packaging and AppHost wiring remain open. |
 | 3–6. Branching, host conventions, manifest parity, and hosted CI | Open. |
 
 #### Priority 1: Near-Term C# WASM Plugins, Tenancy, and Access
