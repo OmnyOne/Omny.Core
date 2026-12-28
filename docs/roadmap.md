@@ -6,6 +6,7 @@ The first tenant-customization slice is in the scheduling sample. It uses the sa
 
 | Area | Implementation | Next decisions |
 | --- | --- | --- |
+| CI and sample tests | GitHub Actions runs library checks and the C#/Blazor and TypeScript/React samples in independent parallel jobs. | Verify hosted runs after publication, add SharpFlare/D1 and transactional API integration jobs, and tune artifact retention and test sharding. |
 | Tenant directory | Compiled C# plugins supply tenant profiles and domain bindings. An optional store answers missing bindings and profiles independently. PostgreSQL demonstrates fallback. | Decide who can create DB tenants, prove a domain belongs to a customer, assign types, and transfer ownership. Reserve plugin-owned keys at provisioning and account for stale DB rows when a plugin is removed. |
 | Shared browser auth | C# and TypeScript use the same OIDC trust and PostgreSQL session contract. Browser cookies rotate and unsafe requests require an exact same origin and CSRF header. | Add production sign-in, session cleanup and issuer logout. Decide on token revocation propagation and cross-provider compatibility. |
 | SQL conventions | Both languages use lowercase snake_case and plural names for new tables. The migration owns the storage names. | Decide if generated schemas should accept a configurable naming strategy, and how to migrate existing identifiers. |
@@ -80,4 +81,5 @@ Through the Aspire gateway, use `localhost` for seasonal tennis, `127.0.0.1` for
 - **Route contract.** Should disabled features return 404 or a domain-specific error? How should generated route collisions be diagnosed across templates, and which template constraints can all target hosts honor? Which auth and permission rules are shared across variants?
 - **Scheduling semantics.** Which time zone defines a venue's calendar? How are partial seasons, exceptions, DST, lead times, shared resources, and cancellations represented? Which concurrency guarantees can the PostgreSQL and D1 implementations share?
 - **Data placement.** Which customers get isolated databases, how are their schemas migrated as a fleet, and what isolation protections apply in shared storage? Can one published policy revision be used across requests and asynchronous event deliveries?
+- **CI and integration.** Which checks should gate merges, which private repositories and runners need access to source, and how long should test recordings be retained? How should reusable CI and version pinning evolve when packages are published?
 - **Deployment and support.** What are the CI environments, cost limits, production smoke tests, retention periods, and publication approvals? Which production OIDC flows and claims must each host support?

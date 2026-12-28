@@ -1,0 +1,78 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  libraries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: dotnet build src/Omny.Core.slnx
+      - run: dotnet run --project tests/Omny.Core.Routing.Tests --no-build
+      - run: npm ci --prefix src/omny-typescript
+      - run: npm test --prefix src/omny-typescript
+      - run: npm run build --prefix src/omny-typescript
+
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - apphost: csharp
+            frontend: blazor
+          - apphost: typescript
+            frontend: react
+    env:
+      OMNY_VIDEO: failure
+      OMNY_FRONTEND: ${{ matrix.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Aspire
+        run: |
+          dotnet tool install --global Aspire.Cli --version 17.0.2
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+      - name: Install sample dependencies
+        run: |
+          npm ci --prefix samples/TestOidc
+          npm ci --prefix samples/TypeScript
+          npm ci --prefix samples/React
+          npm ci --prefix samples/TypeScriptAppHost
+          npm ci --prefix tests/e2e
+          npx --prefix tests/e2e playwright install --with-deps chromium
+      - name: Run C# AppHost sample
+        if: matrix.apphost == 'csharp'
+        working-directory: tests/e2e
+        run: npm test -- --workers=2
+      - name: Run TypeScript AppHost sample
+        if: matrix.apphost == 'typescript'
+        working-directory: tests/e2e
+        env:
+          OMNY_APPHOST: ../../samples/TypeScriptAppHost/apphost.mts
+        run: npm test -- --workers=2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-${{ matrix.apphost }}-${{ matrix.frontend }}
+          path: tests/e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 7

@@ -19,6 +19,8 @@ The demo calls the same visit-book actions as the browser test and uses `page.sc
 
 The sample API integration test checks transaction rollback, delivery retry, sent state, consumer deduplication, and source correlation. Set `OMNY_DATABASE` to a migrated disposable PostgreSQL database and run `dotnet run --project samples/Api.Tests`. To verify SQS queue routing through the AWS SDK, set `OMNY_TEST_SQS_ENDPOINT` to the `floci` HTTP endpoint shown in the Aspire dashboard. The browser suite sends the PostgreSQL outbox through Floci SQS. A local consumer receives each message and runs the same durable sample handler as the production Lambda.
 
+GitHub Actions runs the library checks and both AppHost/frontend combinations as parallel jobs. See the [workflow](../.github/workflows/tests.yml) and [source integration guide](integration.md). SharpFlare/D1 and the standalone database integration test remain roadmap items for CI.
+
 ## Build distributable artifacts locally
 
 ```sh

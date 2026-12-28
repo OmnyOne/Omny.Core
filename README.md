@@ -77,6 +77,7 @@ Use the printed localhost URL with `/api/status` and `/api/visits`. POST a plain
 
 ## Platform and deployment
 
+- [Source integration and CI access](docs/integration.md)
 - [Platform design, contracts, and open decisions](docs/platform.md)
 - [SQL naming conventions](docs/sql-schema.md)
 - [Shared browser sessions and OpenAPI](docs/auth-and-openapi.md)
