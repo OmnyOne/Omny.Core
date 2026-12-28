@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,17 @@ const source = fileURLToPath(new URL("../Blazor/wwwroot/", import.meta.url));
 const generated = new Set(["tenant-ui.json", "pwa-release.json", "service-worker.js", "_headers"]);
 const hash = value => createHash("sha256").update(value).digest("hex").slice(0, 24);
 
-await readFile(join(output, "index.html"));
+const index = await readFile(join(output, "index.html"), "utf8");
+if (app === "blazor") {
+    const references = [
+        index.match(/(?:src|href)="([^" ]*assets\/tenant-ui\.[a-z0-9]+\.mjs)"/)?.[1],
+        index.match(/src="([^" ]*_framework\/blazor\.webassembly\.[a-z0-9]+\.js)"/)?.[1]
+    ];
+    if (references.some(reference => !reference))
+        throw new Error("The published Blazor index must reference fingerprinted PWA and WebAssembly scripts.");
+    for (const reference of references)
+        await access(join(output, reference));
+}
 
 if (app === "react") {
     for (const asset of ["manifest.webmanifest", "app-icon-192.png", "app-icon-512.png"])
