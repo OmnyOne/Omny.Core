@@ -9,6 +9,7 @@
   <Project Path="../samples/EventHost/Omny.Sample.EventHost.csproj" />
     <Project Path="../tests/Omny.Core.Routing.Tests/Omny.Core.Routing.Tests.csproj" />
   <Project Path="../tests/Omny.Core.Tenancy.Tests/Omny.Core.Tenancy.Tests.csproj" />
+  <Project Path="../tests/Omny.Core.Generators.Tests/Omny.Core.Generators.Tests.csproj" />
   <Project Path="Omny.Core.SharpFlare/Omny.Core.SharpFlare.csproj" />
   <Project Path="Omny.Core.Aspire/Omny.Core.Aspire.csproj" />
   <Project Path="Omny.Core.Events.Sql/Omny.Core.Events.Sql.csproj" />

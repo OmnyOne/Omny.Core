@@ -371,7 +371,7 @@ All four primitives remain open. No `Omny.Core.SaaS` project, scheduled job cont
 
 | Item | Progress |
 | --- | --- |
-| 1. API diagnostics | Added `OMNY002` for same-type route collisions and `OMNY003` for blank or duplicate OpenAPI operation IDs. The existing `OMNY001` covers unsupported handler and parameter types. Full authentication metadata validation and targeted positive/negative diagnostic fixtures remain open. The generator and sample API host build successfully. |
+| 1. API diagnostics | Added `OMNY002` for same-type route collisions and `OMNY003` for blank or duplicate OpenAPI metadata. `OMNY001` covers unsupported handlers and parameters. A Roslyn generator fixture verifies collision, duplicate operation ID, and unsupported parameter diagnostics. Authentication metadata validation remains open. |
 | 2. Production auth | Session rotation, logout, exact-origin validation, and shared C#/TypeScript session storage are present. Cookie mutations now require `Sec-Fetch-Site: same-origin` in both runtimes, with TypeScript contract and browser coverage added. Production OIDC login, revocation, provider integration, and complete parity verification remain open. |
 | 3. Asset caching | The shared Pages headers mark all paths `no-store`, then mark `assets/*` and `tenant-ui/*` immutable. React and tenant modules are fingerprinted. The Blazor index now uses .NET 10 fingerprint placeholders for its WebAssembly bootstrap and PWA loader. Publish verification, fingerprinting all .NET output, stale-tab recovery, and deployed header checks remain open. |
 | 4. Multi-origin deployment | Pulumi currently rejects more than one API origin. Mixed C#/TypeScript cloud deployment and Neon provisioning remain open. |
