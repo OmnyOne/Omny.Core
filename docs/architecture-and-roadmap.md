@@ -354,6 +354,16 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 
 5. Keep future **Cloudflare** (Workers, Hyperdrive to Neon, D1 outbox recovery) validated via smoke tests, and publish formal NuGet/npm packages once multi-repo clone workflows stabilize.
 
+**Priority 4 progress**
+
+| Item | Progress |
+| --- | --- |
+| 1. API diagnostics | Added `OMNY002` for same-type route collisions and `OMNY003` for blank or duplicate OpenAPI operation IDs. The existing `OMNY001` covers unsupported handler and parameter types. Full authentication metadata validation and targeted positive/negative diagnostic fixtures remain open. |
+| 2. Production auth | Existing session rotation, logout, exact-origin, `Sec-Fetch-Site`, and shared C#/TypeScript session work are present. Production OIDC login, revocation, provider integration, and complete parity verification remain open. |
+| 3. Asset caching | Existing builds emit PWA metadata and fingerprinted tenant UI modules. Loader cache policy, all .NET output fingerprinting, stale-tab recovery, and deployment header verification remain open. |
+| 4. Multi-origin deployment | Pulumi currently rejects more than one API origin. Mixed C#/TypeScript cloud deployment and Neon provisioning remain open. |
+| 5. Cloudflare and publishing | The repository has a Worker/D1 smoke path and deployment scaffolding. D1 durable recovery, smoke coverage for the full topology, and package publication remain open. |
+
 ## 7. Open Architectural Questions
 
 ### Database Topology, Neon Branching & Multi-Repo Workflow

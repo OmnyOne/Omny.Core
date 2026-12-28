@@ -11,6 +11,10 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
 {
     private static readonly DiagnosticDescriptor InvalidHandler = new(
         "OMNY001", "Unsupported Omny handler", "{0}", "Omny", DiagnosticSeverity.Error, true);
+    private static readonly DiagnosticDescriptor RouteCollision = new(
+        "OMNY002", "Conflicting Omny routes", "Route '{0}' overlaps another handler for the same HTTP method", "Omny", DiagnosticSeverity.Error, true);
+    private static readonly DiagnosticDescriptor InvalidOpenApiMetadata = new(
+        "OMNY003", "Invalid Omny OpenAPI metadata", "{0}", "Omny", DiagnosticSeverity.Error, true);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -56,6 +60,7 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
         foreach (var group in entries.GroupBy(entry => entry.Method.ContainingType.ToDisplayString()))
         {
             var type = group.First().Method.ContainingType;
+            ValidateEndpointMetadata(output, group);
             var methods = new StringBuilder();
             var durable = new StringBuilder();
             foreach (var (method, attributes) in group)
@@ -127,6 +132,64 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
                 }
                 """);
         }
+    }
+
+    private static void ValidateEndpointMetadata(SourceProductionContext output,
+        IEnumerable<(IMethodSymbol Method, ImmutableArray<AttributeData> Attributes)> entries)
+    {
+        var routes = new List<(IMethodSymbol Method, string Route, int Verb, string Key)>();
+        var operationIds = new Dictionary<string, IMethodSymbol>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (method, attributes) in entries)
+        foreach (var attribute in attributes)
+        {
+            var arguments = attribute.ConstructorArguments;
+            if (arguments.Length < 2 || arguments[1].Value is not string route)
+                continue;
+            var verb = Convert.ToInt32(arguments[0].Value);
+            routes.Add((method, route, verb, CanonicalRoute(route)));
+
+            foreach (var key in new[] { "Title", "Description", "OperationId" })
+            {
+                var value = Named(attribute, key)?.Value as string;
+                if (value is not null && string.IsNullOrWhiteSpace(value))
+                    output.ReportDiagnostic(Diagnostic.Create(InvalidOpenApiMetadata, method.Locations[0],
+                        $"OpenAPI {key} must be omitted or contain non-whitespace text."));
+                if (key == "OperationId" && value is { } operationId && !string.IsNullOrWhiteSpace(operationId)
+                    && operationIds.TryGetValue(operationId, out var previous))
+                    output.ReportDiagnostic(Diagnostic.Create(InvalidOpenApiMetadata, method.Locations[0],
+                        $"OpenAPI operation ID '{operationId}' is already used by '{previous.Name}'."));
+                else if (key == "OperationId" && value is { } uniqueId && !string.IsNullOrWhiteSpace(uniqueId))
+                    operationIds[uniqueId] = method;
+            }
+        }
+
+        for (var index = 0; index < routes.Count; index++)
+        for (var other = index + 1; other < routes.Count; other++)
+        {
+            var first = routes[index];
+            var second = routes[other];
+            if (first.Key == second.Key && (first.Verb & second.Verb) != 0)
+                output.ReportDiagnostic(Diagnostic.Create(RouteCollision, second.Method.Locations[0], second.Route));
+        }
+    }
+
+    private static string CanonicalRoute(string route)
+    {
+        var builder = new StringBuilder(route.Length);
+        var parameter = false;
+        foreach (var character in route.ToUpperInvariant())
+        {
+            if (character == '{')
+            {
+                parameter = true;
+                builder.Append("{}");
+            }
+            else if (character == '}')
+                parameter = false;
+            else if (!parameter)
+                builder.Append(character);
+        }
+        return builder.ToString();
     }
 
     private static string Registration(string name, string registry, string parameter, StringBuilder methods) =>
