@@ -18,7 +18,8 @@ public sealed record SessionInfo(bool Authenticated, string? UserId);
 
 public interface IVisitWriter
 {
-    ValueTask RecordAsync(VisitRecorded visit, string sourceId, CancellationToken cancellationToken);
+    ValueTask RecordAsync(VisitRecorded visit, string sourceId, EventUserContext? userContext,
+        CancellationToken cancellationToken);
 }
 
 public interface IVisitStatements
@@ -60,7 +61,10 @@ public sealed class VisitsApi(ITenantDirectory tenants, ISql database, IVisitSta
             return new(400, "Enter a name between 1 and 80 characters.");
 
         var visit = new Visit(Guid.NewGuid().ToString("N"), name);
-        await writer.RecordAsync(new VisitRecorded(tenant, visit.Id, name), request.EventSourceId, cancellationToken);
+        var identity = request.Identity?.Subject;
+        var userContext = identity is null ? null : new EventUserContext(identity.Issuer, identity.Subject);
+        await writer.RecordAsync(new VisitRecorded(tenant, visit.Id, name), request.EventSourceId, userContext,
+            cancellationToken);
         return ApiResponse.Json(JsonSerializer.Serialize(visit, VisitJson.Default.Visit), 201);
     }
 
@@ -98,8 +102,9 @@ public sealed class VisitEvents(ISql sql, IVisitStatements statements)
         return handlers;
     }
 
-    public static EventEnvelope CreateEnvelope(VisitRecorded visit, string sourceId) =>
-        DurableEvents.Create(VisitRecordedOmnyEvent.Name, sourceId, visit.Tenant.Id, visit, VisitJson.Default.VisitRecorded);
+    public static EventEnvelope CreateEnvelope(VisitRecorded visit, string sourceId, EventUserContext? userContext = null) =>
+        DurableEvents.Create(VisitRecordedOmnyEvent.Name, sourceId, visit.Tenant.Id, visit,
+            VisitJson.Default.VisitRecorded, userContext);
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

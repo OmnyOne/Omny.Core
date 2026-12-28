@@ -332,6 +332,10 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 
 4. Implement **`IAuditLogger`** for tenant-facing compliance/activity history and standard user invitation/onboarding flows.
 
+**Priority 2 progress**
+
+All four primitives remain open. No `Omny.Core.SaaS` project, scheduled job contract, entitlement or usage meter, blob adapter, notifier, audit logger, or onboarding flow exists yet.
+
 #### Priority 3: Portable SQL Discipline, Durable Events, and AWS/Neon Verification
 
 1. Audit `ISql` and `ITransactionalSql` to keep shared schemas clean and normalized (avoiding Postgres-only column types like arrays so future Cloudflare Hyperdrive/D1 paths remain unblocked), and decide SqlKata's fate.
@@ -341,6 +345,15 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 3. Support configurable event-type-to-queue routing in AppHost/Pulumi and verify partial-batch failures, DLQs, log recovery, and scheduled sweeps.
 
 4. Validate actual **AWS + Neon free-tier limits**, zero-idle-cost behavior, cold-start connection pooling, CloudWatch log retention costs, and alerting thresholds in live accounts.
+
+**Priority 3 progress**
+
+| Item | Progress |
+| --- | --- |
+| 1. SQL portability | Open. No new schema portability audit has been completed. |
+| 2. Event context and dispatcher | Event envelopes now optionally carry issuer/subject user context and a root trace ID. Existing envelope JSON can omit these fields. Generic claim/dispatch orchestration extraction remains open. |
+| 3. Event routing | Pulumi supports event-to-queue mappings through `OMNY_EVENT_HANDLERS`. AppHost configuration and live failure-path verification remain open. |
+| 4. AWS and Neon verification | Open. No live provider account verification was run. |
 
 #### Priority 4: API Tooling, Production Auth, and Multi-Origin Deployment
 

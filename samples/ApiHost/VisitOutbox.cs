@@ -6,8 +6,9 @@ using Omny.Sample.Api;
 
 internal sealed class PostgresVisitWriter(PostgresEvents events, IVisitStatements statements) : IVisitWriter
 {
-    public ValueTask RecordAsync(VisitRecorded visit, string sourceId, CancellationToken cancellationToken) =>
-        events.CommitAsync(visit.Tenant, VisitEvents.CreateEnvelope(visit, sourceId), async (session, token) =>
+    public ValueTask RecordAsync(VisitRecorded visit, string sourceId, EventUserContext? userContext,
+        CancellationToken cancellationToken) =>
+        events.CommitAsync(visit.Tenant, VisitEvents.CreateEnvelope(visit, sourceId, userContext), async (session, token) =>
         {
             await session.ExecuteAsync(visit.Tenant, statements.Insert(visit), token);
         }, cancellationToken);

@@ -5,8 +5,11 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Omny.Core.Events;
 
+public sealed record EventUserContext(string Issuer, string Subject);
+
 public sealed record EventEnvelope(Guid Id, string Type, string SourceId, string TenantId, DateTimeOffset OccurredAt,
-    JsonElement Payload, string? TraceParent, string? TraceState);
+    JsonElement Payload, string? TraceParent, string? TraceState, EventUserContext? UserContext = null,
+    string? RootTraceId = null);
 
 public sealed record EventDelivery(EventEnvelope Envelope, string InvocationId);
 
@@ -15,9 +18,10 @@ public static class DurableEvents
     public const string ActivitySourceName = "Omny.Events";
     public static ActivitySource Tracing { get; } = new(ActivitySourceName);
 
-    public static EventEnvelope Create<T>(string type, string sourceId, string tenantId, T value, JsonTypeInfo<T> json) =>
+    public static EventEnvelope Create<T>(string type, string sourceId, string tenantId, T value, JsonTypeInfo<T> json,
+        EventUserContext? userContext = null) =>
         new(Guid.NewGuid(), type, sourceId, tenantId, DateTimeOffset.UtcNow, JsonSerializer.SerializeToElement(value, json),
-            Activity.Current?.Id, Activity.Current?.TraceStateString);
+            Activity.Current?.Id, Activity.Current?.TraceStateString, userContext, Activity.Current?.TraceId.ToString());
 
     public static string Serialize(EventEnvelope envelope) =>
         JsonSerializer.Serialize(envelope, EnvelopeJson.Default.EventEnvelope);

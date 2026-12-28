@@ -1,4 +1,5 @@
 using Omny.Core.Events.Sql;
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
 using Amazon.Runtime;
@@ -20,7 +21,12 @@ var statements = new VisitStatements();
 var tenant = new Tenant(Guid.NewGuid().ToString("N"));
 var visit = new VisitRecorded(tenant, Guid.NewGuid().ToString("N"), "Outbox test");
 var source = Guid.NewGuid().ToString("N");
-var envelope = VisitEvents.CreateEnvelope(visit, source);
+EventEnvelope envelope;
+using (new Activity("root request").SetIdFormat(ActivityIdFormat.W3C).Start())
+    envelope = VisitEvents.CreateEnvelope(visit, source, new EventUserContext("https://issuer.test", "alice"));
+var restored = DurableEvents.Deserialize(DurableEvents.Serialize(envelope));
+Check(restored.RootTraceId == envelope.RootTraceId && restored.UserContext == envelope.UserContext,
+    "Event user context and root trace ID did not survive serialization.");
 
 try
 {
