@@ -1,6 +1,6 @@
 # Platform roadmap
 
-The self-contained [architecture handoff](architecture-handoff.md) consolidates the purpose, repository structure, integration choices, runtime contracts, current status, roadmap, and open questions for planning future restructures without inspecting the source tree. This file keeps the detailed tenant customization roadmap.
+The self-contained [architecture handoff](architecture-and-roadmap.md) consolidates the purpose, repository structure, integration choices, runtime contracts, current status, roadmap, and open questions for planning future restructures without inspecting the source tree. This file keeps the detailed tenant customization roadmap.
 
 The first tenant-customization slice is in the scheduling sample. It uses the same C# API library on ASP.NET Core with PostgreSQL and SharpFlare with D1. The TypeScript library implements the same scope order and supports scoped handlers on exact method and path pairs.
 

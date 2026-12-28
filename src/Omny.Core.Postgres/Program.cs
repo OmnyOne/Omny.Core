@@ -10,7 +10,7 @@ if (scripts.Length == 0)
     throw new InvalidOperationException("At least one SQL migration is required.");
 
 var admin = Environment.GetEnvironmentVariable("OMNY_POSTGRES_ADMIN");
-var target = new NpgsqlConnectionStringBuilder(admin ?? Required("OMNY_DATABASE"));
+var target = new NpgsqlConnectionStringBuilder(admin ?? Environment.GetEnvironmentVariable("OMNY_MIGRATION_DATABASE") ?? Required("OMNY_DATABASE"));
 if (admin is not null)
 {
     await using var maintenance = new NpgsqlConnection(admin);

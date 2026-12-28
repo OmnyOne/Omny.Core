@@ -1,12 +1,14 @@
 using Omny.Core.AspNet;
 using Omny.Core.Tenancy;
+using Omny.Core.Sql;
 using Omny.Core.Web;
 using Omny.Sample.Api;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.AddOmnyAspNetCore(omny =>
 {
-    omny.RequiredMigration = "006_session_cleanup.sql";
+    omny.RequiredMigration = "003_scheduling.sql";
+    omny.RequiredPlatformMigration = "006_session_cleanup.sql";
     omny.ReadinessSql = "SELECT 1 FROM visits WHERE 1 = 0";
 });
 builder.AddSample();
@@ -17,7 +19,7 @@ var services = app.Services;
 var tenants = services.GetRequiredService<TenantDirectory>();
 StatusApiOmnyEndpoints.Map(endpoints);
 VisitsApiOmnyEndpoints.Map(endpoints, services.GetRequiredService<VisitsApi>());
-Scheduling.Map(endpoints, tenants, services.GetRequiredService<OmnyConfigurationDatabase>().Sql);
+Scheduling.Map(endpoints, tenants, services.GetRequiredService<ISql>());
 TenantProfileEndpoints.Map(endpoints, tenants, TenantFeatures.Frontend());
 var access = services.GetRequiredService<TenantAccess>();
 endpoints.MapTenantPermission(tenants, access, "/api/access/courts", Omny.Core.Web.HttpMethod.Get, "courts.manage", AccessGranted);

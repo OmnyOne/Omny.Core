@@ -246,7 +246,7 @@ To prevent every new SaaS product from rebuilding standard B2B/B2C infrastructur
 
 * **Neon Serverless & Branching Integration:** Pooled/direct Neon connection handling (e.g., running migrations over direct connections vs. pooled Lambda connections) and automated Neon branch creation/teardown in Aspire/CI/Pulumi are not yet implemented.
 
-* **Split Platform vs. Domain DB Wiring:** `ISql` currently assumes a single primary database context; explicit routing between a shared Platform DB and vertical Domain DBs is not yet implemented.
+* **Split Platform vs. Domain DB Wiring:** ASP.NET Core now supports a separate platform connection. AppHost provisioning, independently packaged migrations, and TypeScript parity remain open.
 
 * **SaaS Factory Primitives:** Entitlements/billing, scheduled jobs, notifications, blob storage, audit logs, and self-serve onboarding/invitations are not yet abstracted.
 
@@ -291,6 +291,14 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 5. Achieve **C# / TypeScript Aspire Polyglot parity** with identical resource graphs and versioned route manifests.
 
 6. Validate all CI workflows on GitHub-hosted runners and enforce the latest stable Aspire version policy.
+
+**Priority 0 progress**
+
+| Item | Progress |
+| --- | --- |
+| 1. NativeAOT | Local macOS ARM64 publish attempted. Native artifact verification remains open. |
+| 2. Database split | ASP.NET Core accepts `OMNY_PLATFORM_DATABASE` and defaults to co-location. The sample checks its domain and platform migration ledgers separately. The PostgreSQL runner accepts `OMNY_MIGRATION_DATABASE` for a direct migration connection. See [deployment](deployment.md#separate-postgresql-connections). Independent migration packaging and AppHost wiring remain open. |
+| 3–6. Branching, host conventions, manifest parity, and hosted CI | Open. |
 
 #### Priority 1: Near-Term C# WASM Plugins, Tenancy, and Access
 

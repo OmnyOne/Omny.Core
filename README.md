@@ -80,7 +80,7 @@ Use the printed localhost URL with `/api/status` and `/api/visits`. POST a plain
 
 ## Platform and deployment
 
-- [Architecture handoff: purpose, code structure, integrations, runtime contracts, roadmap, and open questions](docs/architecture-handoff.md)
+- [Architecture handoff: purpose, code structure, integrations, runtime contracts, roadmap, and open questions](docs/architecture-and-roadmap.md)
 - [Source integration and CI access](docs/integration.md)
 - [Platform design, contracts, and open decisions](docs/platform.md)
 - [SQL naming conventions](docs/sql-schema.md)

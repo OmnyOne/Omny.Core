@@ -54,6 +54,14 @@ npx wrangler pages deploy samples/React/dist --project-name "$OMNY_PAGES_PROJECT
 
 Run the PostgreSQL migration project with `OMNY_DB_NAME=visits`, `OMNY_DB_SCRIPTS` set to the absolute path to `samples/Api/migrations`, and `OMNY_DATABASE` supplied by the release environment. Add `OMNY_POSTGRES_ADMIN` to create the database when needed. Provisioning VPCs, production cache resources, and automatic release migrations are follow-up work.
 
+### Separate PostgreSQL connections
+
+The ASP.NET Core host reads domain data and its outbox through `OMNY_DATABASE`. Set `OMNY_PLATFORM_DATABASE` on that host to point tenant definitions, role grants, and browser sessions to an existing shared PostgreSQL database. With the setting omitted, those tables use the domain primary connection.
+
+For a split visit-book installation, give the platform migration run scripts `004_tenants.sql` through `006_session_cleanup.sql`, and give the domain run scripts `001_visits.sql` through `003_scheduling.sql`. Keep the original filenames and contents so migration checksums remain valid. The standard sample runs all six scripts against one database. The TypeScript sample still uses its existing shared database configuration.
+
+For an existing database, the migration runner uses `OMNY_MIGRATION_DATABASE` when supplied, falling back to `OMNY_DATABASE`. This lets a deployment use a direct PostgreSQL connection for migrations and a pooled connection for runtime traffic. `OMNY_POSTGRES_ADMIN` continues to select the database creation path and takes precedence when set.
+
 ## Cloudflare target
 
 Set `OMNY_DEPLOY_TARGET=cloudflare`, `OMNY_D1_DATABASE`, `OMNY_PUBLIC_DOMAIN`, and `CLOUDFLARE_ZONE_ID`, alongside the Pages and state backend settings. First deploy without `OMNY_WORKER_NAME` to provision Pages and D1. Deploy the published Blazor files as above.

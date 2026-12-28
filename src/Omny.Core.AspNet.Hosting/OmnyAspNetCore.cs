@@ -50,7 +50,8 @@ public static class OmnyAspNetCore
         services.TryAddSingleton<ITransactionalSql>(provider => provider.GetRequiredService<PostgresSql>());
         services.TryAddSingleton<ISql>(provider => provider.GetRequiredService<ITransactionalSql>());
         services.TryAddSingleton(provider => new OmnyConfigurationDatabase(new PostgresSql(
-            new TenantDatabases(provider.GetRequiredService<TenantDatabases>().Primary))));
+            new TenantDatabases(config["OMNY_PLATFORM_DATABASE"] is { Length: > 0 } platform
+                ? platform : provider.GetRequiredService<TenantDatabases>().Primary))));
         services.TryAddSingleton(provider => new PostgresTenantConfiguration(provider.GetRequiredService<OmnyConfigurationDatabase>().Sql));
         services.TryAddSingleton<ITenantDefinitions>(provider =>
         {
@@ -186,6 +187,13 @@ public static class OmnyAspNetCore
             {
                 var database = services.GetRequiredService<PostgresSql>();
                 if (options.RequiredMigration is { } migration && !await database.HasMigrationAsync(migration, context.RequestAborted))
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    return;
+                }
+                if (options.RequiredPlatformMigration is { } platformMigration
+                    && services.GetRequiredService<OmnyConfigurationDatabase>().Sql is PostgresSql platform
+                    && !await platform.HasMigrationAsync(platformMigration, context.RequestAborted))
                 {
                     context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                     return;

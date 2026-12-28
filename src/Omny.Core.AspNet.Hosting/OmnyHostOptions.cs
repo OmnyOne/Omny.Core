@@ -12,6 +12,7 @@ public sealed class OmnyAspNetCoreOptions
     public IServiceCollection Services { get; }
     public string ServiceName { get; set; } = "omny-api";
     public string? RequiredMigration { get; set; }
+    public string? RequiredPlatformMigration { get; set; }
     public string? ReadinessSql { get; set; }
     public bool? EnableOpenApi { get; set; }
 }
