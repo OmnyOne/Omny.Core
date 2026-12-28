@@ -1,6 +1,6 @@
 # Deployment
 
-The Pulumi program reads the AppHost route manifest. The default target creates a Cloudflare Pages project, an AWS API Gateway HTTP API backed by Lambda, and a CloudFront distribution that fronts both. Pulumi provisions cloud resources. Wrangler uploads the frontend and, for the Cloudflare target, the Worker. Run the database migration as a release step before directing traffic to the new API.
+The current Pulumi sample reads the C# AppHost route manifest and creates a Cloudflare Pages project, an AWS API Gateway HTTP API backed by Lambda, and a CloudFront distribution that fronts both. This is one implemented deployment adapter within the Omny.Core software factory; it does not define the full target cloud surface. The factory direction is to preserve core application code while selecting a provider-appropriate distributed topology on AWS, Cloudflare, GCP, or Azure. GCP and Azure profiles, TypeScript AppHost manifest parity, and the single-process SQLite profile remain planned work. Pulumi provisions cloud resources. Wrangler uploads the frontend and, for the Cloudflare target, the Worker. Run the database migration as a release step before directing traffic to the new API.
 
 ## Export the AppHost routes
 

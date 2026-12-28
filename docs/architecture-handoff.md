@@ -4,7 +4,11 @@ This document is a self-contained architectural handoff for planning future chan
 
 ## Purpose and design goals
 
-Omny is an infrastructure-from-code platform starter for applications authored in C# or TypeScript, with the option to combine both languages in one application. An AppHost describes deployable applications, route ownership, data services, local dependencies, and environment-specific settings. Application libraries describe APIs and event handlers. Hosts provide runtime bindings and environment setup.
+Omny.Core is a software factory for building domain-focused applications. Infrastructure from code is one principle element: the platform supplies portable application contracts, host adapters, integrations, generators, and deployment conventions so application code describes domain behavior rather than how or where it runs. This is distinct from Omny.Brand.
+
+The target is one application codebase that can run in a single process with SQLite and other in-process dependencies for development or small deployments, then run as a properly architected distributed system on AWS, Cloudflare, GCP, or Azure without changing core application code. Provider-specific adapters and operational topology may differ; the application contract should not. Hosts such as ASP.NET Core APIs and event consumers should stay minimal, with convention-over-configuration defaults driven by environment variables and composed by Aspire AppHosts.
+
+Applications and AppHosts may be authored in C# or TypeScript, or combine both. Aspire's Polyglot support should let C# and TypeScript AppHosts express equivalent logical stacks with small, similar configuration, primarily by adding integrations and wiring their outputs. Shared plugins should also be possible in either language. C# plugins can run in C# backends and, when built as NativeAOT WASM, either frontend. TypeScript plugins run in TypeScript/JavaScript backends and frontends; a future WASM binding library may register them for Blazor WebAssembly. Blazor is supported as a frontend only: Omny.Core does not support Blazor as a backend. Keep reusable libraries composable so another factory can build on them with different platform goals.
 
 The desired application code is small and declarative:
 
@@ -12,7 +16,11 @@ The desired application code is small and declarative:
 - Event libraries declare event contracts and handlers. A transaction writes business data and an outbox record together. The runtime publishes the outbox to a transport and starts the matching handler.
 - Tenant plugins describe version-controlled domain ownership, tenant type/subtype, time zone, OIDC, feature policies, and role grants. Optional database configuration supplies fallback tenant metadata or editable policy.
 - AppHosts are the primary local configuration surface. They pass runtime configuration into ASP.NET Core, SharpFlare Workers, TypeScript servers, and frontends through environment references.
-- The same application contracts should work on ASP.NET Core, AWS Lambda, SharpFlare/WebAssembly, and eventually Cloudflare-only deployments. Portable libraries should avoid framework, cloud, and database details.
+- A single-process profile using SQLite and in-process services is a first-class execution target, not a separate application implementation. The same core application code should work on ASP.NET Core and distributed AWS, Cloudflare, GCP, and Azure topologies through adapters and host composition.
+- Hosts should use convention-over-configuration defaults and standard environment variables. AppHosts should mostly compose Aspire integrations and expose resource outputs, not reproduce infrastructure implementation in application-specific code.
+- C# and TypeScript AppHosts should support equivalent logical composition through Aspire Polyglot, and applications may mix C# and TypeScript services. Shared plugin contracts should support C# and TypeScript implementations with the runtime capabilities described above.
+- Blazor is a supported frontend target, including a future C# plugin path through NativeAOT WASM. Blazor backend hosting is explicitly outside the platform's current goals.
+- Keep libraries layered and composable so a different software factory can reuse them without inheriting every Omny.Core opinion.
 - C# libraries and hosts should support NativeAOT. TypeScript packages should be publishable to npm. Initially, adopters clone this repository and pin an upstream commit in their own branch or fork.
 
 ## Repository map
@@ -50,7 +58,7 @@ The desired application code is small and declarative:
 | `samples/EventHost` | AWS Lambda SQS/recovery executable. It uses Lambda Runtime Support, source-generated JSON serialization, shared durable event types, PostgreSQL, and SQS. |
 | `samples/AppHost` | C# Aspire AppHost. It composes Blazor or React, ASP.NET Core, optional TypeScript API, PostgreSQL, migrations, Floci, optional Redis/DynamoDB emulation, test OIDC, telemetry, and YARP. |
 | `samples/TypeScriptAppHost` | TypeScript Aspire AppHost intended to compose equivalent resources and mixed-language routes. |
-| `samples/Blazor`, `samples/React`, `samples/Pwa` | Two SPA implementations, tenant-specific dynamically imported modules, PWA output and shared service-worker/build behavior. |
+| `samples/Blazor`, `samples/React`, `samples/Pwa` | Blazor WebAssembly and React frontend implementations, tenant-specific dynamically imported modules, PWA output and shared service-worker/build behavior. Blazor is frontend-only in this platform. |
 | `samples/TypeScript` | Node API example that uses C# tenant profile API and demonstrates shared sessions, permissions, and tracing. |
 | `samples/TestOidc` | Local OIDC test issuer used by Aspire and Playwright to sign in as multiple subjects. |
 | `tests/e2e` | TypeScript Playwright harness, AppHost lifecycle, shared OIDC and demo helpers, video configuration, and tests across both frontends and API implementations. |
@@ -68,7 +76,7 @@ The desired application code is small and declarative:
 | Dapper + Dapper.AOT | Current PostgreSQL `ISql` implementation | Gives direct SQL and compile-time mapping without EF's model/runtime pipeline. Preserve provider neutrality above `ISql`; do not leak Npgsql objects into application APIs. |
 | Npgsql | PostgreSQL driver and migration runner | Used in the PostgreSQL adapter and startup migrations. Tenant-specific connection lookup belongs in the host/adapter boundary. |
 | SqlKata | Currently a sample query compiler/experiment, not the central `ISql` contract | Keep or remove only after deciding if its dialect/query builder is worth sharing. It does not by itself remove provider-specific execution behavior. |
-| PostgreSQL / SQLite/D1 | PostgreSQL is local/cloud primary; D1 is Worker sample | Schema uses plural lowercase `snake_case`. Avoid arrays or dialect assumptions in common data contracts when normalized tables or generic SQL can express the behavior. |
+| PostgreSQL / SQLite/D1 | The current Aspire sample uses PostgreSQL; the Worker sample uses D1. SQLite is the planned single-process profile. | Schema uses plural lowercase `snake_case`. Avoid arrays or dialect assumptions in common data contracts when normalized tables or generic SQL can express the behavior. |
 | Aspire 17.0.2 | AppHost composition, health/resource graph, PostgreSQL and YARP integrations | Keep AppHost as the normal local configuration surface. Version policy is update to latest stable and verify both AppHost forms. |
 | YARP | Local route gateway managed through Aspire | Route specificity sends nested paths such as `/api/sample/*` to TypeScript and broader `/api/*` to C#. Do not hand-build a second gateway. |
 | Floci | Local AWS service emulation through Aspire | Supplies local SQS (and optionally DynamoDB) so outbox and routing flows can be exercised without AWS. |
@@ -83,6 +91,19 @@ The desired application code is small and declarative:
 EF Core is not currently the chosen persistence abstraction. The platform uses direct SQL because the target hosts need a small, explicit, AOT-friendly execution surface across PostgreSQL, SQLite/D1, and potentially Hyperdrive. `ISql` plus typed `SqlStatement` and `ITransactionalSql` currently play the Dapper-like abstraction role; `Omny.Core.Sql.Dapper` is the PostgreSQL executor. EF Core remains a possible provider-specific implementation if a real use case needs migrations/change tracking, but its provider support, generated/runtime model behavior, AOT constraints, and D1 parity must be evaluated before adding it. The current migration project is plain SQL and should remain host-neutral.
 
 ## Runtime architecture
+
+### Software factory and portability profiles
+
+The product boundary is the domain application contract plus a set of replaceable runtime capabilities. A host profile chooses implementations for persistence, event delivery, cache, identity, telemetry, scheduling, and process topology. Moving from local single-process execution to a distributed cloud deployment should replace those implementations and deployment wiring, not require edits to domain handlers or application APIs. This is an architectural target that needs explicit parity criteria; the current sample proves only selected paths.
+
+Define at least two supported profiles:
+
+| Profile | Intended shape | Key proof |
+| --- | --- | --- |
+| Single-process | One application process, SQLite, in-process event dispatch and other local/in-process services; suitable for development, tests, and compact deployments. | Start the app with default local conventions and run the same domain scenarios without a separate infrastructure stack. |
+| Distributed | Separate API/event/worker processes and managed data, messaging, cache, identity, and telemetry services, using the target cloud's normal architecture. | Deploy the same application package and pass the same domain contract scenarios on AWS, Cloudflare, GCP, and Azure as each adapter becomes supported. |
+
+The transition boundary must cover transaction semantics, event durability and delivery, tenant isolation, identity, configuration, observability, readiness, migrations, and failure behavior. SQLite is a local execution choice; it does not imply that every distributed provider has identical operational semantics. Make unavoidable differences visible as capability contracts and validation errors rather than silent behavior changes.
 
 ### AppHost and route ownership
 
@@ -104,7 +125,7 @@ OTLP -> Aspire dashboard
 
 The nested route is more specific and wins. The YARP gateway's `stack-ready` endpoint is the single test-facing readiness resource. It waits on app health; the C# API readiness route checks its migration marker, a configured SQL check, and Floci queue health when present. Keep readiness truthful: a test should not begin merely because a port is open.
 
-Both C# and TypeScript AppHosts should configure the same logical stack and share route manifest semantics. Their internal configuration syntax can differ. Production Pulumi currently consumes the C# AppHost route export and supports fewer origins than local Aspire; this gap is tracked below.
+Both C# and TypeScript AppHosts should configure the same logical stack and share route manifest semantics. Aspire Polyglot should make equivalent composition concise in both languages. Prefer reusable integration/resource composition and environment references over custom infrastructure code in each AppHost. Production Pulumi currently consumes the C# AppHost route export and supports fewer origins than local Aspire; this gap is tracked below.
 
 ### API declaration and hosts
 
@@ -114,7 +135,11 @@ Application API libraries expose methods decorated with `WebApiAttribute` and op
 
 ASP.NET Core setup is centralized in `Omny.Core.AspNet.Hosting`: call `builder.AddOmnyAspNetCore(omny => { ... })` immediately after builder creation, register sample/app services through DI, build the app, call `UseOmnyAspNetCore()`, and then map application endpoints. Options contain host-level readiness/OpenAPI/service-name settings and expose `IServiceCollection`. `TryAdd*` registrations let an application supply replacement defaults in the callback. ASP.NET Core hosts should not carry references to every low-level Omny implementation package.
 
-The Worker has no ASP.NET builder. `OmnyWorker.RunAsync` supplies the request router and request ID, and the Worker maps its app endpoints through portable abstractions. Worker-specific bindings, such as D1, remain in the entrypoint/host adapter. The next design iteration should give TypeScript and EventHost comparable small composition helpers where that reduces app-specific wiring.
+The Worker has no ASP.NET builder. `OmnyWorker.RunAsync` supplies the request router and request ID, and the Worker maps its app endpoints through portable abstractions. Worker-specific bindings, such as D1, remain in the entrypoint/host adapter. TypeScript and EventHost should have comparable small composition helpers where that reduces app-specific wiring. The intended steady state is a minimal ASP.NET API host or event host whose defaults are selected from environment variables and whose AppHost supplies local resource references and overrides.
+
+### Plugin portability
+
+Plugins package reusable behavior and domain extension points; they should not be coupled to one host or UI framework unless their capability explicitly requires it. C# plugins target C# backends directly and may target either frontend through NativeAOT WASM. TypeScript plugins target TypeScript/JavaScript backends and frontends. A future TypeScript-to-WASM binding library may register those plugins for Blazor WebAssembly. Keep plugin metadata, capability identifiers, lifecycle, and cross-language data contracts portable, while allowing runtime-specific implementations behind adapters. Do not imply that the future TS-to-WASM bridge or general plugin packaging is implemented today.
 
 ### Tenant identity, plugins, policy, and access
 
@@ -141,7 +166,7 @@ C# and TypeScript must trust compatible OIDC issuers/audiences and use the same 
 
 ### SQL, migrations, and tenant databases
 
-Portable application code receives `ISql`/`ITransactionalSql` and passes tenant identity plus parameterized statement. The host resolves the tenant's DB connection from a configured function, environment variables, or a primary fallback. Cloudflare may use Hyperdrive; a Worker can bind D1. PostgreSQL is the current production-like implementation and Dapper.AOT is the execution layer. Keep naming `snake_case`, plural tables, and equivalent migrations in C# and TypeScript; leave configurability for a future naming policy.
+Portable application code receives `ISql`/`ITransactionalSql` and passes tenant identity plus parameterized statement. The local profile should provide SQLite and single-process transaction/event adapters with no application-code fork. Distributed hosts resolve managed database and messaging integrations from environment variables and AppHost references. PostgreSQL/Dapper.AOT and Cloudflare D1 are current examples; AWS, GCP, and Azure adapters and provider-specific production topologies remain to be designed and implemented. Keep naming `snake_case`, plural tables, and equivalent migrations in C# and TypeScript; leave configurability for a future naming policy.
 
 `src/Omny.Core.Postgres` applies SQL migration files and can create a database when given admin credentials. Aspire normally provisions PostgreSQL and passes the connection; an existing server can be configured later if the integration supports create-database and migration behavior equivalently. The samples have PostgreSQL migrations for visits, outbox, scheduling, tenants, browser sessions, and cleanup; the Worker carries its D1 migration subset. Schema drift between copies should be eliminated or mechanically checked.
 
@@ -167,9 +192,9 @@ Pages handles static asset caching and module invalidation. CloudFront uses Cach
 
 ### Cloud deployment
 
-Pulumi reads environment configuration and (currently) an exported C# AppHost route manifest. Default planned topology: S3 backend for Pulumi state, Cloudflare Pages for UI, AWS Lambda for API/event workers, SQS and recovery resources, and CloudFront routing UI/API without caching. Environment variables and Pulumi config control stage, DB, tenant, credentials, VPC, region, state, event-handler mapping, and Cloudflare project/domain.
+Pulumi reads environment configuration and (currently) an exported C# AppHost route manifest. The implemented deployment sample currently targets Cloudflare Pages plus AWS Lambda/SQS/CloudFront. This is one adapter profile, not the product's cloud boundary. The factory target includes properly architected AWS, Cloudflare, GCP, and Azure profiles, using each provider's appropriate compute, data, event, networking, identity, and telemetry services. AppHost integration composition and environment contracts should remain the source of local conventions, with deployment adapters consuming an equivalent application/resource model.
 
-An optional Cloudflare-only topology should run APIs in Workers, use D1 or Hyperdrive, and route through Cloudflare. It is not at the same completeness as local Aspire/AWS. Production multi-API origin support and equivalent route manifest generation from TypeScript AppHost remain unfinished. Live deployment has not been performed for the sample.
+An optional Cloudflare-only topology should run APIs in Workers, use D1 or Hyperdrive, and route through Cloudflare. It is not at the same completeness as local Aspire/AWS. GCP and Azure deployment adapters, production multi-API origin support, and equivalent route manifest generation from TypeScript AppHost remain unfinished. Live deployment has not been performed for the sample.
 
 ## Current implementation status
 
@@ -196,25 +221,42 @@ An optional Cloudflare-only topology should run APIs in Workers, use D1 or Hyper
 
 ## Roadmap and recommended sequencing
 
+### Planning implications of the software-factory direction
+
+Use these questions to drive the next architecture pass before expanding provider-specific features:
+
+1. **Define the application portability contract.** Inventory the capabilities domain code may depend on (transactions, events, timers, cache, files, identity, tenant context, configuration, telemetry). For each, define the portable interface, supported guarantees, and what happens when a host lacks a capability.
+2. **Specify the single-process profile.** Choose SQLite provider and migration behavior, process-local event semantics, cache/session behavior, and startup defaults. Decide which guarantees intentionally differ from durable distributed delivery and how an application opts into stronger guarantees.
+3. **Make configuration a host contract.** Define canonical environment variable names, precedence between defaults/environment/AppHost/secrets, validation, and generated/documented configuration metadata. Keep host entrypoints small and ensure hosts can run outside Aspire with the same conventions.
+4. **Establish AppHost parity.** Identify the logical resource model shared by C# and TypeScript AppHosts, determine how Aspire Polyglot integrations and environment references are represented, and specify route/resource manifest versioning so deployment adapters can consume either AppHost's output.
+5. **Map cloud profiles by capability.** For AWS, Cloudflare, GCP, and Azure, map each portable capability to a recommended service topology, transaction and delivery guarantees, operational requirements, cost surface, and unsupported combinations. Avoid promising provider parity where semantics differ.
+6. **Specify plugins across language/runtime boundaries.** Define plugin identity, versioning, metadata, lifecycle, capability registration, serialization boundary, security/trust model, and compatibility policy. Separate implemented C# NativeAOT WASM and TypeScript plugin targets from the future TypeScript-to-WASM bridge for Blazor WebAssembly.
+7. **Set the frontend boundary.** Treat Blazor as a frontend runtime. Keep backend abstractions independent of Blazor and specify how C# WASM and TypeScript plugins are surfaced in Blazor and React without runtime-specific imports in tenant configuration.
+8. **Preserve composability.** Classify packages as platform-neutral contracts, Omny opinionated defaults, or provider adapters. Define extension points and dependency direction so a derived factory can reuse libraries without adopting Omny's host, cloud, or product policies wholesale.
+
+The handoff should be revised after these choices. Track the proofs separately: same domain scenarios on single-process SQLite and distributed hosts; C#/TypeScript AppHost equivalence; minimal host startup via conventions; and plugin execution in each supported backend/frontend runtime.
+
 ### Priority 0: stabilize shared composition and contracts
 
-1. Complete NativeAOT publish and run the published ASP.NET host. Remove reflection-based DI or serialization paths that fail trimming; add explicit factories/source-generated metadata where needed.
-2. Add host-composition tests proving default services can be replaced through `AddOmnyAspNetCore` options and that normal config works without sample-specific references. Document override order and configuration keys.
-3. Finish moving generic sample transport/wiring out of `ApiHost`. Evaluate analogous minimal helpers for TypeScript and EventHost. Keep only tenant plugin, business handlers, sample policies, and endpoint composition in sample hosts.
-4. Add contract tests shared by PostgreSQL and D1 implementations. Verify duplicate schema migrations stay synchronized or generate the D1 schema from common migrations.
-5. Run all CI jobs on GitHub-hosted Ubuntu 26.04 and maintain current Aspire 17.0.2/latest stable dependency policy.
+1. Define and implement the single-process SQLite profile, including portable capability contracts and deliberate delivery/transaction limits. Run existing domain scenarios unchanged against it.
+2. Complete NativeAOT publish and run the published ASP.NET host. Remove reflection-based DI or serialization paths that fail trimming; add explicit factories/source-generated metadata where needed.
+3. Add convention-driven host composition for ASP.NET Core and event hosts, with canonical environment configuration and minimal entrypoints. Evaluate analogous TypeScript composition helpers.
+4. Establish C#/TypeScript Aspire Polyglot parity around integrations, environment references, routes, and resource manifests. Ensure either AppHost can compose mixed C#/TypeScript applications with similarly small configuration.
+5. Add host-composition and cross-profile contract verification. Verify schema/migration behavior and that application/domain code needs no conditional provider paths.
+6. Run all CI jobs on GitHub-hosted Ubuntu 26.04 and maintain the current Aspire stable-version policy.
 
 ### Priority 1: tenant plugins and access
 
 1. Specify tenant definition precedence, fallback database behavior, cache/refresh semantics, validation, and failure behavior for tenant/domain/subtype lookups.
 2. Define versioned capability IDs and plugin interfaces for policies, routes, roles, permissions, OIDC and frontend modules. Prefer explicit DI registration and generated/direct dispatch for AOT.
 3. Add safe database-backed tenant/domain provisioning, domain ownership verification, owner transfer, role and permission management, audit history, and rollback.
-4. Add policies that are editable through typed DB config and behavior that stays in compiled plugins. Test specificity: tenant > subtype > type > default; code > DB at equal scope.
-5. Add tenant timezone and DST tests for scheduling, resource calendars, UI formatting, and timezone changes.
+4. Define language-neutral plugin metadata and capability contracts; implement C# and TypeScript plugin consumption in their supported backend/frontend runtimes. Track the TS-to-WASM bridge for Blazor as a future item.
+5. Add policies that are editable through typed DB config and behavior that stays in compiled plugins. Test specificity: tenant > subtype > type > default; code > DB at equal scope.
+6. Add tenant timezone and DST tests for scheduling, resource calendars, UI formatting, and timezone changes.
 
 ### Priority 2: portable SQL and event infrastructure
 
-1. Review `ISql`, parameter types, transaction scope, cancellation, result mapping, and connection ownership for PostgreSQL, SQLite, D1, and Hyperdrive.
+1. Review `ISql`, parameter types, transaction scope, cancellation, result mapping, and connection ownership for SQLite, PostgreSQL, D1, and Hyperdrive; include the capability guarantees required by GCP and Azure adapters.
 2. Reduce dialect-specific SQL. Keep provider details in adapters; replace arrays with normalized/join tables or generic queries where that preserves semantics. Decide whether to retain SqlKata as a query-building API or drop it in favor of `SqlStatement`.
 3. Split generic outbox claim/dispatch policy from PostgreSQL claim SQL; test concurrency and failure handling against each supported backend.
 4. Implement D1 durable claims, retry/backoff, deduplication, consumer, and recovery behavior that is equivalent enough to the PostgreSQL/SQS contract.
@@ -237,6 +279,7 @@ An optional Cloudflare-only topology should run APIs in Workers, use D1 or Hyper
 4. Decide how PostgreSQL, D1, Hyperdrive, Redis, DynamoDB and other integrations are selected and provisioned from C# or TypeScript AppHosts.
 5. Publish NuGet/npm packages (or GitHub artifacts initially), define compatibility/version policy, and test consumers using pinned source/artifact refs. Verify clean install and NativeAOT/SharpFlare packaging.
 6. Perform staged AWS/Cloudflare deployment, production smoke tests, recovery drill, observability verification, rollback and cost review.
+7. Add GCP and Azure profiles after the capability map and single-process contract are stable; verify each against unchanged domain scenarios and each provider's intended distributed architecture.
 
 ## Open questions for the next planner
 
@@ -246,6 +289,9 @@ An optional Cloudflare-only topology should run APIs in Workers, use D1 or Hyper
 - Which options are AppHost-owned environment config, host code defaults, or per-tenant plugin settings? Which keys are public stable contract and how are they versioned?
 - How should C#, TypeScript, and Pulumi share the ordered route manifest and validate overlapping route patterns across different hosts?
 - Does TypeScript need an Omny host abstraction comparable to `IHttpEndpoints`, or is a thin Node adapter enough? Should the EventHost share composition helpers while keeping Lambda-specific bootstrap/serializer code?
+- What canonical environment variable contract and precedence makes a host usable with convention defaults both inside and outside Aspire?
+- What common resource/integration model and manifest version let C# and TypeScript AppHosts compose equivalent mixed-language applications through Aspire Polyglot?
+- Which packages are portable primitives, Omny opinions, and provider adapters, and what dependency rules let a different software factory reuse them?
 
 ### Data and events
 
@@ -254,12 +300,15 @@ An optional Cloudflare-only topology should run APIs in Workers, use D1 or Hyper
 - Should SqlKata be the query authoring layer, a compile-time-only generator, or removed? How will its compiled PostgreSQL and SQLite SQL remain AOT-safe and portable?
 - Does the outbox require database-level claim locking on D1, a separate dispatcher/queue, or an alternate durable primitive? What exact delivery guarantees can be promised across providers?
 - How are schema migrations versioned and rolled out across many tenant DBs, pre-existing databases, serverless cold starts, and rollback deployments?
+- What exact guarantees should match between in-process SQLite and distributed database/event profiles? Which semantic gaps must be startup errors, explicit options, or accepted profile-specific behavior?
+- What recommended AWS, Cloudflare, GCP, and Azure topologies satisfy each portable capability, and how are their operational and cost assumptions surfaced?
 
 ### Tenancy and plugins
 
 - What is the precedence when a plugin defines a tenant profile but DB config defines a domain or vice versa? How are deleted/renamed plugin entries reconciled with persistent DB rows?
 - Should tenant type/subtype and rules be snapshots on events so old events retain their original semantics, or should handlers always use current configuration?
 - What capability-ID versioning and compatibility process is required across mixed deployments?
+- What language-neutral plugin metadata, lifecycle, trust model, and invocation boundary support C# and TypeScript plugins across the intended backend/frontend runtimes? What will the future TS-to-WASM bridge expose to Blazor WebAssembly?
 - Who can verify domains, create tenants, claim aliases, transfer ownership, edit role grants, and disable a tenant? What audit requirements apply?
 - Should access checks support resource-level ownership in addition to tenant permission keys? How do an owner and explicit admin role interact with domain-specific issuer changes?
 
@@ -281,11 +330,12 @@ An optional Cloudflare-only topology should run APIs in Workers, use D1 or Hyper
 
 When planning a refactor, preserve these constraints unless a deliberate architecture decision changes them:
 
-1. AppHost configures the stack; application libraries express API/event behavior; hosts adapt runtime/environment.
+1. AppHost configures integrations and environment; application libraries express domain/API/event behavior; minimal hosts adapt runtime and environment through conventions.
 2. Portable API, tenancy, SQL, and event abstractions do not reference ASP.NET Core, AWS, Cloudflare, or a concrete DB provider.
 3. Prefer DI registrations and source-generated/direct wiring over constructing large object graphs in entrypoint `Program.cs` or using reflection at runtime.
 4. Keep API and event business code in a library separate from ASP.NET Core, Lambda, and Worker executables.
 5. Prefer generic/normalized SQL behavior; isolate unavoidable provider SQL in a small adapter and test both semantics and recovery behavior.
 6. C# and TypeScript must share tenant/auth/schema contracts; Playwright in TypeScript is the cross-host acceptance harness.
 7. Every AppHost should expose one `stack-ready` resource that does not report healthy until dependencies and DB migrations are usable.
-8. Update this document's status/roadmap/open questions after each meaningful architecture change, and keep implementation and deployment claims explicit about what has and has not been tested.
+8. Blazor is a frontend only; do not treat Blazor backend hosting as a target.
+9. Update this document's status/roadmap/open questions after each meaningful architecture change, and keep implementation and deployment claims explicit about what has and has not been tested.

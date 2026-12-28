@@ -1,6 +1,6 @@
 # Integrating from source
 
-Omny is currently integrated from a clone of this repository. Keep your application code and its AppHost in a branch or a repository under your control. Pin the Omny commit used by the application so local development and CI build the same source. Review upstream changes and merge them into your branch when you update.
+Omny.Core is a software factory for domain-focused applications, distinct from Omny.Brand. Infrastructure from code is a core principle: application contracts are intended to stay independent of the host and deployment topology. The target includes a single-process SQLite profile and provider-appropriate distributed profiles; the current repository does not yet implement all of those profiles. Keep your application code and AppHost in a branch or repository under your control. Pin the Omny commit used by the application so local development and CI build the same source. Review upstream changes and merge them into your branch when you update.
 
 The [C# AppHost](../samples/AppHost/Program.cs) starts a Blazor or React frontend, an ASP.NET Core API, a TypeScript API, PostgreSQL, Floci and YARP. The [TypeScript AppHost](../samples/TypeScriptAppHost/apphost.mts) composes the same sample in TypeScript. The [API library](../samples/Api) keeps handlers and migrations separate from the [ASP.NET Core host](../samples/ApiHost) and [SharpFlare Worker](../samples/Worker). Use these as starting points for your own projects and tenant plugins.
 

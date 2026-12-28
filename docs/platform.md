@@ -1,5 +1,13 @@
 # Platform design
 
+## Software factory and portability
+
+Omny.Core is a software factory for domain-focused applications, distinct from Omny.Brand. Infrastructure from code is a principle element of the factory: portable contracts and replaceable runtime adapters let application code focus on domain behavior. The target is the same core application code running in a single process with SQLite and in-process dependencies, or in a properly architected distributed system on AWS, Cloudflare, GCP, or Azure.
+
+Hosts should be small and use convention-over-configuration defaults. Environment variables are the common host configuration contract; Aspire AppHosts add local resources, integrations, and environment references. C# and TypeScript AppHosts should compose equivalent logical stacks through Aspire Polyglot with similar, minimal configuration. Application and shared plugin implementations may be C# or TypeScript, and applications may mix both languages. Blazor is a frontend runtime only. C# plugins can target a C# backend or either frontend as NativeAOT WASM; TypeScript plugins target TypeScript/JavaScript backends and frontends. A TypeScript-to-WASM binding for Blazor is a future capability.
+
+The current repository proves selected PostgreSQL, D1, AWS, Cloudflare, C#, and TypeScript paths. SQLite single-process execution and GCP/Azure deployment profiles are not yet implemented. Keep a capability map that records guarantees and deliberate differences for transactions, events, identity, cache, migrations, and observability across profiles.
+
 ## Application code and host adapters
 
 `samples/Api` contains the visit-book API, event, and handler. Methods declare `[WebApi]` with a verb and path. Authorization defaults to required. `[OmnyEvent("visits.recorded.v1")]` declares an event contract, and `[EventHandler]` marks a method accepting that contract. The Roslyn generator emits a registration class for each declaring type. The host supplies the instance and calls its generated `Map` once at composition time. Servicing a request uses a typed delegate and source-generated JSON metadata.

@@ -1,8 +1,10 @@
 # Omny.Core
 
-Omny is an infrastructure-from-code starter for C# and TypeScript. An Aspire AppHost describes applications, paths, databases, and optional caches. Application libraries declare handlers. Host projects select transport, SQL execution, tenant resolution, and authentication.
+Omny.Core is a software factory for domain-focused applications, distinct from Omny.Brand. Infrastructure from code is a core platform principle: portable application contracts and replaceable host adapters let domain code focus on what the application does instead of how or where it runs. The target is to run the same core application code in a single process with SQLite and in-process services, or as a distributed system on AWS, Cloudflare, GCP, or Azure.
 
-The visit-book sample has a Blazor WebAssembly frontend and a separate ASP.NET Core API host. The SharpFlare Worker uses the same API library through Cloudflare bindings with D1.
+ASP.NET Core API and event hosts should be minimal and use convention-over-configuration defaults driven by environment variables. Aspire AppHosts should mostly compose integrations and pass resource configuration to hosts. C# and TypeScript AppHosts should express equivalent stacks through Aspire Polyglot, including applications that mix C# and TypeScript. Shared plugins may be written in either language: C# plugins can run in C# backends or either frontend as NativeAOT WASM; TypeScript plugins can run in TypeScript/JavaScript backends and frontends. A future WASM binding may bring TypeScript plugins to Blazor WebAssembly. Blazor is a frontend target only; Blazor backend hosting is not supported. The libraries should remain composable for factories with different goals.
+
+The visit-book sample has a Blazor WebAssembly frontend and a separate ASP.NET Core API host. The SharpFlare Worker uses the same API library through Cloudflare bindings with D1. These demonstrate selected adapters; the SQLite single-process profile and GCP/Azure deployment profiles are future work.
 
 ## Run the sample
 
