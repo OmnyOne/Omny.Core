@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { configuredAuthorization } from "./authorization.ts";
+import { resolveTenantHost } from "./origin-security.ts";
 import { postgresSessions } from "./postgres-sessions.ts";
 import { sessionRoutes } from "./session-routes.ts";
 import { traceRequest } from "./tracing.ts";
@@ -11,8 +12,12 @@ const domains = tenantProfileClient((domain, signal) => backend("/api/tenant", d
 
 function backend(path: string, domain: string, signal: AbortSignal, authorization?: string, cookie?: string) {
     return new Promise<Response>((resolve, reject) => {
+        const originSecret = process.env.OMNY_ORIGIN_SECRET;
         const outgoing = httpRequest(new URL(path, tenantApi), {
-            headers: { host: domain, ...(authorization ? { authorization } : {}), ...(cookie ? { cookie } : {}) },
+            headers: { host: domain, ...(originSecret ? {
+                "x-omny-origin-secret": originSecret,
+                "x-omny-tenant-domain": domain
+            } : {}), ...(authorization ? { authorization } : {}), ...(cookie ? { cookie } : {}) },
             signal: AbortSignal.any([signal, AbortSignal.timeout(4_000)])
         }, incoming => {
             let body = "";
@@ -59,7 +64,16 @@ createServer(async (request, response) => {
             response.writeHead(200).end();
             return;
         }
-        const origin = new URL(`http://${request.headers.host ?? "localhost"}`);
+        const method = request.method ?? "GET";
+        const headers = new Headers();
+        for (let i = 0; i < request.rawHeaders.length; i += 2)
+            headers.append(request.rawHeaders[i], request.rawHeaders[i + 1]);
+        const host = resolveTenantHost(process.env.OMNY_ORIGIN_SECRET, headers, request.headers.host ?? "localhost");
+        if (!host) {
+            response.writeHead(403, { "cache-control": "no-store" }).end();
+            return;
+        }
+        const origin = new URL(`http://${host}`);
         if (!process.env.OMNY_TEST_OIDC_ISSUER || !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))
             origin.protocol = "https:";
         const url = new URL(request.url ?? "/", origin);
@@ -67,10 +81,7 @@ createServer(async (request, response) => {
             response.writeHead(400).end();
             return;
         }
-        const method = request.method ?? "GET";
-        const headers = new Headers();
-        for (let i = 0; i < request.rawHeaders.length; i += 2)
-            headers.append(request.rawHeaders[i], request.rawHeaders[i + 1]);
+        headers.delete("x-omny-origin-secret");
         const input = new Request(url, { method, headers });
         if (!["GET", "HEAD", "OPTIONS"].includes(method) && readSessionCookie(headers.get("cookie")) &&
             !allowsSessionMutation(input, origin.origin)) {

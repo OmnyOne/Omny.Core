@@ -47,7 +47,8 @@ if (builder.Configuration["OMNY_ENABLE_CACHES"] == "1")
         options.TemporaryCache = CacheType.Redis;
     });
 
-if (builder.Configuration["OMNY_ENABLE_TYPESCRIPT"] != "0" && builder.Configuration["OMNY_EXPORT_ROUTES_ONLY"] != "1")
+if (builder.Configuration["OMNY_ENABLE_TYPESCRIPT"] != "0"
+    && (builder.Configuration["OMNY_EXPORT_ROUTES_ONLY"] != "1" || builder.Configuration["OMNY_EXPORT_TYPESCRIPT"] == "1"))
     stack.WithTypeScriptWebApplication("typescript", ["/api/sample", "/api/sample/*", "/typescript/*"], "../TypeScript", options =>
     {
         var tenantApi = stack.GetApplicationEndpoint("api");

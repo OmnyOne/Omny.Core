@@ -3,6 +3,7 @@ import * as aws from "@pulumi/aws";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 import { addEventDelivery, lambdaLogGroup } from "./events.js";
+import { apiOriginId, apiOriginsForRoutes, parseApiOriginEndpoints } from "./origins.js";
 
 const config = new pulumi.Config();
 const target = process.env.OMNY_DEPLOY_TARGET ?? "aws";
@@ -15,9 +16,8 @@ const routes = Array.isArray(manifest) ? manifest : manifest.Routes;
 const samplingRate = Array.isArray(manifest) ? 0.1 : manifest.TraceSamplingRate;
 const fallback = routes.find(route => route.Pattern === "/**" && route.Frontend);
 const apiRoutes = routes.filter(route => !route.Frontend);
-if (!fallback || !apiRoutes.length || routes.some(route => route.Frontend && route !== fallback)
-    || new Set(apiRoutes.map(route => route.Origin)).size !== 1) {
-    throw new Error("Deployment currently supports one /** frontend and one API origin.");
+if (!fallback || !apiRoutes.length || routes.some(route => route.Frontend && route !== fallback)) {
+    throw new Error("Deployment requires one /** frontend and at least one API route.");
 }
 
 const accountId = required("CLOUDFLARE_ACCOUNT_ID");
@@ -44,6 +44,9 @@ function deployAws() {
     const originSecret = config.requireSecret("originSecret");
     const database = config.requireSecret("database");
     const tenantConfiguration = config.getSecret("tenants") ?? pulumi.secret("{}");
+    const managedOriginName = process.env.OMNY_MANAGED_API_ORIGIN ?? "api";
+    const externalOrigins = parseApiOriginEndpoints(process.env.OMNY_API_ORIGINS_JSON ?? "{}");
+    const originNames = apiOriginsForRoutes(apiRoutes.map(route => route.Origin), managedOriginName, externalOrigins);
 
     const role = new aws.iam.Role("api-role", {
         assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" })
@@ -125,9 +128,14 @@ function deployAws() {
             return request;
         }`
     });
-    const apiOrigin = "api";
     const pagesOrigin = "pages";
     const httpsOrigin = { httpPort: 80, httpsPort: 443, originProtocolPolicy: "https-only", originSslProtocols: ["TLSv1.2"] };
+    const apiOriginDefinitions = originNames.map(name => name === managedOriginName
+        ? { originId: apiOriginId(name), domainName: api.apiEndpoint.apply(endpoint => new URL(endpoint).hostname),
+            customOriginConfig: httpsOrigin, customHeaders: [{ name: "X-Omny-Origin-Secret", value: originSecret }] }
+        : { originId: apiOriginId(name), domainName: externalOrigins[name]!.domainName,
+            ...(externalOrigins[name]!.originPath ? { originPath: externalOrigins[name]!.originPath } : {}),
+            customOriginConfig: httpsOrigin, customHeaders: [{ name: "X-Omny-Origin-Secret", value: originSecret }] });
     const cachingDisabled = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
     const cdn = new aws.cloudfront.Distribution("entrypoint", {
         enabled: true,
@@ -135,8 +143,7 @@ function deployAws() {
         defaultRootObject: "index.html",
         origins: [
             { originId: pagesOrigin, domainName: pagesDomain, customOriginConfig: httpsOrigin },
-            { originId: apiOrigin, domainName: api.apiEndpoint.apply(endpoint => new URL(endpoint).hostname),
-                customOriginConfig: httpsOrigin, customHeaders: [{ name: "X-Omny-Origin-Secret", value: originSecret }] }
+            ...apiOriginDefinitions
         ],
         defaultCacheBehavior: {
             targetOriginId: pagesOrigin, viewerProtocolPolicy: "redirect-to-https",
@@ -145,7 +152,7 @@ function deployAws() {
         },
         orderedCacheBehaviors: apiRoutes.map(route => ({
             pathPattern: route.Pattern,
-            targetOriginId: apiOrigin, viewerProtocolPolicy: "redirect-to-https",
+            targetOriginId: apiOriginId(route.Origin), viewerProtocolPolicy: "redirect-to-https",
             allowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"],
             cachedMethods: ["GET", "HEAD"],
             cachePolicyId: cachingDisabled,

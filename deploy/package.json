@@ -5,6 +5,7 @@
   "scripts": {
     "plan": "node run.mjs preview",
     "deploy": "node run.mjs up",
+    "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

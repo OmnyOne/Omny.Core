@@ -1,6 +1,6 @@
 # Deployment
 
-The current Pulumi sample reads the C# AppHost route manifest and creates a Cloudflare Pages project, an AWS API Gateway HTTP API backed by Lambda, and a CloudFront distribution that fronts both. This is one implemented deployment adapter within the Omny.Core software factory; it does not define the full target cloud surface. The factory direction is to preserve core application code while selecting a provider-appropriate distributed topology on AWS, Cloudflare, GCP, or Azure. GCP and Azure profiles, TypeScript AppHost manifest parity, and the single-process SQLite profile remain planned work. Pulumi provisions cloud resources. Wrangler uploads the frontend and, for the Cloudflare target, the Worker. Run the database migration as a release step before directing traffic to the new API.
+The current Pulumi sample reads the C# AppHost route manifest and creates a Cloudflare Pages project, an AWS API Gateway HTTP API backed by Lambda, and a CloudFront distribution that fronts both. Each API origin in the manifest can target that managed C# API or an HTTPS endpoint configured in `OMNY_API_ORIGINS_JSON`. This is one implemented deployment adapter within the Omny.Core software factory; it does not define the full target cloud surface. The factory direction is to preserve core application code while selecting a provider-appropriate distributed topology on AWS, Cloudflare, GCP, or Azure. GCP and Azure profiles, TypeScript AppHost manifest parity, and the single-process SQLite profile remain planned work. Pulumi provisions cloud resources. Wrangler uploads the frontend and, for the Cloudflare target, the Worker. Run the database migration as a release step before directing traffic to the new API.
 
 ## Export the AppHost routes
 
@@ -9,14 +9,16 @@ From the repository root:
 ```sh
 mkdir -p deploy/.work
 export OMNY_ROUTE_MANIFEST="$PWD/deploy/.work/routes.json"
-OMNY_EXPORT_ROUTES_ONLY=1 dotnet run --project samples/AppHost
+OMNY_EXPORT_ROUTES_ONLY=1 OMNY_EXPORT_TYPESCRIPT=1 dotnet run --project samples/AppHost
 ```
 
-The manifest contains ordered paths, origin names, and the frontend flag. The C# AppHost exports the sample's single-API production topology when `OMNY_EXPORT_ROUTES_ONLY=1`.
+The manifest contains ordered paths, origin names, and the frontend flag. Set `OMNY_EXPORT_TYPESCRIPT=1` to include TypeScript API routes in the export without starting that process. Omit it for the managed C# API only; `OMNY_ENABLE_TYPESCRIPT=0` also disables the TypeScript service during a normal local run. The TypeScript AppHost does not export this manifest yet.
 
 ## Default AWS and Pages target
 
 Set `OMNY_PULUMI_STATE_BUCKET` to an existing private S3 bucket. The wrapper uses its `s3://` backend by default. Set `OMNY_PULUMI_BACKEND` to override it and `OMNY_PULUMI_STACK` to select a stack. Use AWS and Cloudflare provider credentials, `AWS_REGION`, `CLOUDFLARE_ACCOUNT_ID`, `OMNY_PAGES_PROJECT`, `OMNY_PUBLIC_DOMAIN`, and `OMNY_ACM_CERTIFICATE_ARN` (an ACM certificate for the public domain in us-east-1). The PostgreSQL connection needs to be reachable from Lambda. For a private database, set comma-separated `OMNY_VPC_SUBNET_IDS` and `OMNY_VPC_SECURITY_GROUP_IDS` for an existing VPC with database access and any outbound access OIDC needs.
+
+The managed C# API origin is named `api` by default. Every other API origin name in the route manifest requires a corresponding HTTPS base URL in `OMNY_API_ORIGINS_JSON`, for example `{"typescript":"https://typescript-api.example.com"}`. URLs may include a base path, but must use a DNS hostname on HTTPS without credentials, a nonstandard port, query, or fragment. Set `OMNY_MANAGED_API_ORIGIN` only when the managed C# API has a different name in the manifest. Pulumi adds the encrypted `originSecret` as a custom header to each API origin. Configure each external API's `OMNY_ORIGIN_SECRET` runtime setting with the same value; the sample TypeScript host checks it and the CloudFront supplied tenant-domain header, then sends both to internal C# API calls. Mixed C#/TypeScript CloudFront routing is covered by local configuration checks but still needs a live deployment test.
 
 Publish the API host for a Linux ARM64 environment compatible with Amazon Linux 2023. The ZIP must contain the executable `Omny.Sample.ApiHost`, its publish output, and the executable [run.sh](../deploy/run.sh) at its root. Use the Lambda Web Adapter ARM64 layer ARN for the selected region in `OMNY_LAMBDA_ADAPTER_LAYER_ARN` and pass the archive path in `OMNY_LAMBDA_ZIP`. [Lambda Web Adapter ZIP configuration](https://github.com/aws/aws-lambda-web-adapter#zip-packages)
 
@@ -37,7 +39,7 @@ npm run plan
 npm run deploy
 ```
 
-Set encrypted Pulumi config `tenants` to a JSON object keyed by public domain when supplying tenant mappings through deployment configuration. Each entry requires `id`, `ownerSubject`, and an `ownerIssuer` or `issuer`. Include `issuer` and `audience` for OIDC and optional `type`, `subtype`, and IANA `timeZone` for features. With no configured mapping the API looks for the domain in the tenant configuration database. CloudFront overwrites the tenant header, injects the API origin credential, and disables caches for both UI and API paths. Configure DNS to point to the `dnsTarget` output.
+Set encrypted Pulumi config `tenants` to a JSON object keyed by public domain when supplying tenant mappings through deployment configuration. Each entry requires `id`, `ownerSubject`, and an `ownerIssuer` or `issuer`. Include `issuer` and `audience` for OIDC and optional `type`, `subtype`, and IANA `timeZone` for features. With no configured mapping the API looks for the domain in the tenant configuration database. CloudFront overwrites the tenant header, injects the API origin credential for each API route, and disables caches for both UI and API paths. Configure DNS to point to the `dnsTarget` output.
 
 Build one frontend and deploy its entire PWA web root to Pages. Use Node.js 24 or later for the release asset generator. Both builds emit revalidation headers and immutable paths for tenant modules.
 
