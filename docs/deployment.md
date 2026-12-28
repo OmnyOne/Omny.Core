@@ -1,6 +1,6 @@
 # Deployment
 
-The current Pulumi sample reads the C# AppHost route manifest and creates a Cloudflare Pages project, an AWS API Gateway HTTP API backed by Lambda, and a CloudFront distribution that fronts both. Each API origin in the manifest can target that managed C# API or an HTTPS endpoint configured in `OMNY_API_ORIGINS_JSON`. This is one implemented deployment adapter within the Omny.Core software factory; it does not define the full target cloud surface. The factory direction is to preserve core application code while selecting a provider-appropriate distributed topology on AWS, Cloudflare, GCP, or Azure. GCP and Azure profiles, TypeScript AppHost manifest parity, and the single-process SQLite profile remain planned work. Pulumi provisions cloud resources. Wrangler uploads the frontend and, for the Cloudflare target, the Worker. Run the database migration as a release step before directing traffic to the new API.
+The current Pulumi sample reads an AppHost route manifest and creates a Cloudflare Pages project, an AWS API Gateway HTTP API backed by Lambda, and a CloudFront distribution that fronts both. Each API origin in the manifest can target that managed C# API or an HTTPS endpoint configured in `OMNY_API_ORIGINS_JSON`. This is one implemented deployment adapter within the Omny.Core software factory; it does not define the full target cloud surface. The factory direction is to preserve core application code while selecting a provider-appropriate distributed topology on AWS, Cloudflare, GCP, or Azure. GCP and Azure profiles and the single-process SQLite profile remain planned work. Pulumi provisions cloud resources. Wrangler uploads the frontend and, for the Cloudflare target, the Worker. Run the database migration as a release step before directing traffic to the new API.
 
 ## Export the AppHost routes
 
@@ -12,7 +12,14 @@ export OMNY_ROUTE_MANIFEST="$PWD/deploy/.work/routes.json"
 OMNY_EXPORT_ROUTES_ONLY=1 OMNY_EXPORT_TYPESCRIPT=1 dotnet run --project samples/AppHost
 ```
 
-The manifest contains ordered paths, origin names, and the frontend flag. Set `OMNY_EXPORT_TYPESCRIPT=1` to include TypeScript API routes in the export without starting that process. Omit it for the managed C# API only; `OMNY_ENABLE_TYPESCRIPT=0` also disables the TypeScript service during a normal local run. The TypeScript AppHost does not export this manifest yet.
+The manifest contains ordered paths, origin names, and the frontend flag. Set `OMNY_EXPORT_TYPESCRIPT=1` to include TypeScript API routes in the C# AppHost export without starting that process. Omit it for the managed C# API only; `OMNY_ENABLE_TYPESCRIPT=0` also disables the TypeScript service during a normal local run. The TypeScript AppHost exports the same route-manifest shape from its route declarations:
+
+```sh
+export OMNY_ROUTE_MANIFEST="$PWD/deploy/.work/routes-typescript.json"
+npm run export-routes --prefix samples/TypeScriptAppHost
+```
+
+Both manifests can be used as Pulumi's `OMNY_ROUTE_MANIFEST`. The route fixture verifies that the TypeScript export has the same ordered origins and patterns as the current mixed C# AppHost graph.
 
 ## Default AWS and Pages target
 

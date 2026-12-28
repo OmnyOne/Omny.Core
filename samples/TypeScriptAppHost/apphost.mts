@@ -1,5 +1,8 @@
 import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { writeFileSync } from "node:fs";
 import { createBuilder, OtlpProtocol } from "./.aspire/modules/aspire.mjs";
+import { deploymentManifest, orderedRoutes, routeDeclarations, toYarpPattern } from "./routes.mts";
 
 const builder = await createBuilder();
 const sampling = Number(process.env.OMNY_TRACE_SAMPLING_RATE ?? "0.1");
@@ -80,19 +83,20 @@ const gateway = await builder.addYarp("stack-ready").withExternalHttpEndpoints()
         const apiOrigin = await proxy.addClusterFromEndpoint(api.getEndpoint("http"));
         const nodeOrigin = await proxy.addClusterFromEndpoint(typescript.getEndpoint("http"));
         const uiOrigin = await proxy.addClusterFromEndpoint(ui.getEndpoint("http"));
+        const origins = { api: apiOrigin, typescript: nodeOrigin, ui: uiOrigin };
         await proxy.addRoute("/_omny/ready", apiOrigin).withTransformPathSet("/health/ready");
-        for (const [path, destination] of [
-            ["/api/sample/{**remaining}", nodeOrigin],
-            ["/typescript/{**remaining}", nodeOrigin],
-            ["/api/{**remaining}", apiOrigin],
-            ["/auth/{**remaining}", apiOrigin],
-            ["/{**remaining}", uiOrigin]
-        ] as const)
-            await proxy.addRoute(path, destination).withTransformUseOriginalHostHeader({ useOriginal: true });
+        for (const route of orderedRoutes(routeDeclarations))
+            await proxy.addRoute(toYarpPattern(route.Pattern), origins[route.Origin as keyof typeof origins])
+                .withTransformUseOriginalHostHeader({ useOriginal: true });
     })
     .withHttpHealthCheck({ path: "/_omny/ready" })
     .waitFor(api).waitFor(typescript).waitFor(ui);
 if (process.env.OMNY_GATEWAY_PORT)
     await gateway.withHostPort({ port: Number(process.env.OMNY_GATEWAY_PORT) });
 
-await builder.build().run();
+if (process.env.OMNY_ROUTE_MANIFEST) {
+    const outputPath = resolve(dirname(fileURLToPath(import.meta.url)), process.env.OMNY_ROUTE_MANIFEST);
+    writeFileSync(outputPath, JSON.stringify(deploymentManifest(routeDeclarations, sampling)));
+}
+if (process.env.OMNY_EXPORT_ROUTES_ONLY !== "1")
+    await builder.build().run();
