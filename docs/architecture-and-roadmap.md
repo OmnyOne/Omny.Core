@@ -311,7 +311,16 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 
 3. Build safe DB-backed tenant provisioning, offboarding/deletion, domain ownership verification, ownership transfer, RBAC management, and operator impersonation.
 
-4. Add automated test suites for specificity resolution (`tenant > subtype > type > default`; `code > DB`) and tenant time-zone/DST boundaries.
+4. Add automated test suites for specificity resolution (`tenant > subtype > type > default`; database rule > plugin rule at the same scope) and tenant time-zone/DST boundaries.
+
+**Priority 1 progress**
+
+| Item | Progress |
+| --- | --- |
+| 1. C# WASM plugins | Open. The repository has no NativeAOT WASM plugin artifact or React interop loader. |
+| 2. Tenant precedence and lifecycle | Resolver behavior is documented and covered for domain normalization, plugin-first bindings and profiles, plugin precedence at equal policy scope, database overrides at more specific scopes, invalid stored definitions, and store failures. Resolution is currently uncached. Plugin removal/offboarding enforcement remains open. |
+| 3. Tenant administration | Open. The repository has no provisioning, domain verification, transfer, deletion, or impersonation write APIs. |
+| 4. Tenant contracts | Added four executable C# checks for tenant scope and directory behavior. Tenant timezone/DST boundaries and broader cross-language parity remain open. |
 
 #### Priority 2: SaaS Factory Primitives (`Omny.Core.SaaS`)
 

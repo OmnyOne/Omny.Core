@@ -50,10 +50,10 @@ public sealed class TenantResolver<T>(IEnumerable<TenantRule<T>> rules, ITenantR
             : (await store.ReadAsync(tenant, cancellationToken)).ToDictionary(rule => rule.Scope);
         foreach (var scope in TenantScope.For(tenant))
         {
-            if (configured is not null && configured.TryGetValue(scope, out var persisted))
-                return persisted;
             if (registered.TryGetValue(scope, out var rule))
                 return rule;
+            if (configured is not null && configured.TryGetValue(scope, out var persisted))
+                return persisted;
         }
         return null;
     }

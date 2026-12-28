@@ -49,7 +49,7 @@ export class TenantResolver<T> {
     async resolve(tenant: Tenant, signal?: AbortSignal): Promise<TenantRule<T> | undefined> {
         const configured = this.store ? indexRules(await this.store(tenant, signal)) : undefined;
         for (const scope of tenantScopes(tenant)) {
-            const rule = configured?.get(scope) ?? this.registered.get(scope);
+            const rule = this.registered.get(scope) ?? configured?.get(scope);
             if (rule) return rule;
         }
     }

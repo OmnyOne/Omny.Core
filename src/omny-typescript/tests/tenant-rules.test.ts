@@ -4,7 +4,7 @@ import { createApi, defineApi, TenantResolver, tenantScope, tenantScopes, tenant
 
 const tenant = { id: "club", type: "tennis", subtype: "seasonal" };
 
-test("tenant scope wins over a less specific database rule; database wins within the same scope", async () => {
+test("tenant scope wins over a less specific database rule; plugin wins within the same scope", async () => {
     const scopes = [...tenantScopes(tenant)];
     assert.deepEqual(scopes, ["tenant/club", "subtype/tennis/seasonal", "type/tennis", "default"]);
     assert.equal(tenantScope.subtype("a/b", "%2F"), "subtype/a%2Fb/%252F");
@@ -12,7 +12,10 @@ test("tenant scope wins over a less specific database rule; database wins within
     const lower = { scope: scopes[2]!, value: "type config" };
     const same = { scope: scopes[0]!, value: "tenant config" };
     assert.equal((await new TenantResolver(rules, () => [lower]).resolve(tenant))?.value, "tenant plugin");
-    assert.equal((await new TenantResolver(rules, () => [lower, same]).resolve(tenant))?.value, "tenant config");
+    assert.equal((await new TenantResolver(rules, () => [lower, same]).resolve(tenant))?.value, "tenant plugin");
+    const defaultRule = { scope: tenantScope.default, value: "default plugin" };
+    const specificConfig = { scope: tenantScope.tenant("club"), value: "tenant config" };
+    assert.equal((await new TenantResolver([defaultRule], () => [specificConfig]).resolve(tenant))?.value, "tenant config");
     await assert.rejects(new TenantResolver(rules, () => [lower, lower]).resolve(tenant), /Duplicate tenant scope/);
     await assert.rejects(new TenantResolver(rules, () => { throw new Error("Unavailable"); }).resolve(tenant), /Unavailable/);
 });
