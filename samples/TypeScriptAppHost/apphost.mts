@@ -10,11 +10,30 @@ if (runId && !/^[a-f0-9]{32}$/i.test(runId)) throw new Error("OMNY_TEST_RUN_ID m
 const databaseName = runId ? `test_visits_${runId}` : "visits";
 const postgres = await builder.addPostgres("postgres").withImageTag("18.3");
 const database = await postgres.addDatabase("omny-db", { databaseName });
+const platformDatabaseName = process.env.OMNY_PLATFORM_DB_NAME
+    ? (runId ? `test_${process.env.OMNY_PLATFORM_DB_NAME}_${runId}` : process.env.OMNY_PLATFORM_DB_NAME)
+    : undefined;
+if (platformDatabaseName && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(platformDatabaseName))
+    throw new Error("OMNY_PLATFORM_DB_NAME must resolve to a PostgreSQL identifier of at most 63 ASCII characters.");
+const platformDatabase = platformDatabaseName
+    ? await postgres.addDatabase("omny-platform-db", { databaseName: platformDatabaseName })
+    : undefined;
 const migrations = await builder.addDotnetProject("db-init", "../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj", { excludeLaunchProfile: true })
     .withEnvironment("OMNY_DB_NAME", databaseName)
     .withEnvironment("OMNY_DB_SCRIPTS", fileURLToPath(new URL("../Api/migrations", import.meta.url)))
+    .withEnvironment("OMNY_DB_MIGRATIONS", platformDatabase
+        ? "001_visits.sql,002_outbox.sql,003_scheduling.sql"
+        : "001_visits.sql,002_outbox.sql,003_scheduling.sql,004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql")
     .withEnvironment("OMNY_DATABASE", database)
     .waitFor(database);
+const platformMigrations = platformDatabase
+    ? await builder.addDotnetProject("platform-db-init", "../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj", { excludeLaunchProfile: true })
+        .withEnvironment("OMNY_DB_NAME", platformDatabaseName!)
+        .withEnvironment("OMNY_DB_SCRIPTS", fileURLToPath(new URL("../Api/migrations", import.meta.url)))
+        .withEnvironment("OMNY_DB_MIGRATIONS", "004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql")
+        .withEnvironment("OMNY_DATABASE", platformDatabase)
+        .waitFor(platformDatabase)
+    : undefined;
 const floci = await builder.addContainer("floci", "floci/floci").withImageTag("2.7.0")
     .withHttpEndpoint({ targetPort: 4566 });
 
@@ -30,6 +49,8 @@ const api = await builder.addDotnetProject("api", "../ApiHost/Omny.Sample.ApiHos
     .withEnvironment("OMNY_SQS_LOCAL_QUEUE_NAME", "omny-visits")
     .waitFor(floci)
     .waitForCompletion(migrations);
+if (platformDatabase && platformMigrations)
+    await api.withEnvironment("OMNY_PLATFORM_DATABASE", platformDatabase).waitForCompletion(platformMigrations);
 const typescript = await builder.addExecutable("typescript", "npm", "../TypeScript", ["run", "dev"])
     .withHttpEndpoint({ env: "PORT" })
     .withHttpHealthCheck({ path: "/health/ready" })

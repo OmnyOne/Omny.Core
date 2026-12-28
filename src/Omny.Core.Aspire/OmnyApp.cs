@@ -15,6 +15,9 @@ public enum CacheType { None, DynamoDB, Redis }
 public sealed class PostgresOptions
 {
     public string DbName { get; set; } = "app";
+    public string? PlatformDbName { get; set; }
+    public string[]? DomainMigrationFiles { get; set; }
+    public string[]? PlatformMigrationFiles { get; set; }
     public TestDbNameApproach TestDbNameApproach { get; set; }
     public string? MigrationProject { get; set; }
     public string? ScriptsDirectory { get; set; }
@@ -34,6 +37,7 @@ public sealed class TelemetryOptions
 public sealed class WebApplicationOptions
 {
     public bool IsFrontend { get; set; }
+    public bool UsesPlatformDatabase { get; set; }
     public string? HealthPath { get; set; }
     public IDictionary<string, ReferenceExpression> EnvironmentReferences { get; } =
         new Dictionary<string, ReferenceExpression>(StringComparer.Ordinal);
@@ -158,14 +162,11 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
     {
         if (postgres is null)
             return;
-        var name = postgres.DbName;
         var testRun = builder.Configuration["OMNY_TEST_RUN_ID"];
-        if (postgres.TestDbNameApproach == TestDbNameApproach.Test_Prefix_Then_Per_Run_Guid
-            && testRun is not null)
-            name = $"test_{name}_{Guid.Parse(testRun):N}";
-        if (name.Length is < 1 or > 63 || !(char.IsAsciiLetter(name[0]) || name[0] == '_')
-            || name.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '_'))
-            throw new InvalidOperationException("The configured PostgreSQL database name must be an ASCII SQL identifier of at most 63 characters.");
+        var name = ResolveDatabaseName(postgres.DbName, testRun);
+        var platformName = postgres.PlatformDbName is null ? null : ResolveDatabaseName(postgres.PlatformDbName, testRun);
+        if (platformName == name)
+            throw new InvalidOperationException("PlatformDbName must differ from DbName when configuring separate databases.");
         var external = builder.Configuration["OMNY_POSTGRES_EXTERNAL"] ?? builder.Configuration["ConnectionStrings:omny-external"];
         var admin = builder.Configuration["OMNY_POSTGRES_ADMIN"] ?? builder.Configuration["ConnectionStrings:omny-admin"];
         if (external is null && admin is not null)
@@ -174,11 +175,14 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             throw new InvalidOperationException("Configure both the migration project and the scripts directory to provision or migrate a database.");
 
         IResourceBuilder<IResourceWithConnectionString> database;
+        IResourceBuilder<IResourceWithConnectionString>? platformDatabase = null;
         IResourceBuilder<PostgresServerResource>? server = null;
         if (external is null)
         {
             server = builder.AddPostgres("postgres").WithImageTag("18.3");
             database = server.AddDatabase("omny-db", name);
+            if (platformName is not null)
+                platformDatabase = server.AddDatabase("omny-platform-db", platformName);
         }
         else
         {
@@ -192,6 +196,11 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             if (target.Database != name)
                 throw new InvalidOperationException("The external connection's Database must match DbName.");
             database = SecretConnection("omny-db", target.ConnectionString);
+            if (platformName is not null)
+            {
+                var platformTarget = new NpgsqlConnectionStringBuilder(target.ConnectionString) { Database = platformName };
+                platformDatabase = SecretConnection("omny-platform-db", platformTarget.ConnectionString);
+            }
             if ((builder.Configuration["OMNY_POSTGRES_EXTERNAL_URL"] ?? builder.Configuration["ConnectionStrings:omny-external-url"]) is { } url)
             {
                 var targetUri = new UriBuilder(url);
@@ -205,21 +214,58 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         IResourceBuilder<DotnetProjectResource>? migration = null;
         if (postgres.MigrationProject is { } project && postgres.ScriptsDirectory is { } scripts)
         {
+            if (platformDatabase is not null && postgres.DomainMigrationFiles is not { Length: > 0 })
+                throw new InvalidOperationException("DomainMigrationFiles is required when PlatformDbName is configured.");
             migration = builder.AddDotnetProject("db-init", ProjectPath(project), options => options.ExcludeLaunchProfile = true)
                 .WithEnvironment("OMNY_DB_NAME", name)
                 .WithEnvironment("OMNY_DB_SCRIPTS", ProjectPath(scripts))
                 .WithEnvironment("OMNY_DATABASE", database);
+            if (platformDatabase is not null)
+                migration.WithEnvironment("OMNY_DB_MIGRATIONS", string.Join(',', postgres.DomainMigrationFiles!));
             if (server is not null)
                 migration.WaitFor(database);
             if (admin is not null)
                 migration.WithEnvironment("OMNY_POSTGRES_ADMIN", SecretConnection("omny-admin", admin));
         }
+        IResourceBuilder<DotnetProjectResource>? platformMigration = null;
+        if (platformDatabase is not null && postgres.MigrationProject is { } platformProject
+            && postgres.ScriptsDirectory is { } platformScripts)
+        {
+            if (postgres.PlatformMigrationFiles is not { Length: > 0 })
+                throw new InvalidOperationException("PlatformMigrationFiles is required when PlatformDbName is configured.");
+            platformMigration = builder.AddDotnetProject("platform-db-init", ProjectPath(platformProject),
+                    options => options.ExcludeLaunchProfile = true)
+                .WithEnvironment("OMNY_DB_NAME", platformName!)
+                .WithEnvironment("OMNY_DB_SCRIPTS", ProjectPath(platformScripts))
+                .WithEnvironment("OMNY_DB_MIGRATIONS", string.Join(',', postgres.PlatformMigrationFiles))
+                .WithEnvironment("OMNY_DATABASE", platformDatabase);
+            if (server is not null)
+                platformMigration.WaitFor(platformDatabase);
+            if (admin is not null)
+                platformMigration.WithEnvironment("OMNY_POSTGRES_ADMIN", SecretConnection("omny-admin", admin));
+        }
         foreach (var app in applications.Where(app => !app.IsFrontend))
         {
             app.Connect(database, "OMNY_DATABASE");
+            if (platformDatabase is not null && app.UsesPlatformDatabase)
+            {
+                app.Connect(platformDatabase, "OMNY_PLATFORM_DATABASE");
+                if (platformMigration is not null)
+                    app.WaitForMigration(platformMigration);
+            }
             if (migration is not null)
                 app.WaitForMigration(migration);
         }
+    }
+
+    private string ResolveDatabaseName(string configuredName, string? testRun)
+    {
+        var name = postgres?.TestDbNameApproach == TestDbNameApproach.Test_Prefix_Then_Per_Run_Guid && testRun is not null
+            ? $"test_{configuredName}_{Guid.Parse(testRun):N}" : configuredName;
+        if (name.Length is < 1 or > 63 || !(char.IsAsciiLetter(name[0]) || name[0] == '_')
+            || name.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '_'))
+            throw new InvalidOperationException("The configured PostgreSQL database name must be an ASCII SQL identifier of at most 63 characters.");
+        return name;
     }
 
     private void ConfigureLocalServices(IResourceBuilder<YarpResource> gateway)
@@ -279,7 +325,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
                 || pattern.TrimEnd('*').Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('/' or '-' or '_' or '.'))
                 || (pattern.Contains('*') && (!pattern.EndsWith("/*", StringComparison.Ordinal) || pattern.Count(c => c == '*') != 1)))))
             throw new ArgumentException("Use literal routes, prefix routes ending in /*, or /**.", nameof(patterns));
-        applications.Add(new(name, normalized, options.IsFrontend, health, endpoint, gateway => gateway.WaitFor(resource), connect, waitForMigration,
+        applications.Add(new(name, normalized, options.IsFrontend, options.UsesPlatformDatabase, health, endpoint, gateway => gateway.WaitFor(resource), connect, waitForMigration,
             (key, value) => resource.WithEnvironment(key, value),
             emulator => resource.WithReference(emulator).WithEnvironment("AWS_REGION", FlociRegion)
                 .WaitFor(emulator),
@@ -303,7 +349,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         return options;
     }
 
-    private sealed record Application(string Name, string[] Patterns, bool IsFrontend, string HealthPath, EndpointReference Endpoint,
+    private sealed record Application(string Name, string[] Patterns, bool IsFrontend, bool UsesPlatformDatabase, string HealthPath, EndpointReference Endpoint,
         Action<IResourceBuilder<YarpResource>> AddGatewayWait, Action<IResourceBuilder<IResourceWithConnectionString>, string> Connect,
         Action<IResourceBuilder<DotnetProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment,
         Action<IResourceBuilder<FlociAwsContainerResource>> ConnectAws, Action<string> ConfigureTracing);

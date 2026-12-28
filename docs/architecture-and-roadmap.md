@@ -296,9 +296,12 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 
 | Item | Progress |
 | --- | --- |
-| 1. NativeAOT | Local macOS ARM64 publish attempted. Native artifact verification remains open. |
-| 2. Database split | ASP.NET Core accepts `OMNY_PLATFORM_DATABASE` and defaults to co-location. The sample checks its domain and platform migration ledgers separately. The PostgreSQL runner accepts `OMNY_MIGRATION_DATABASE` for a direct migration connection. See [deployment](deployment.md#separate-postgresql-connections). The migration runner can select platform or domain scripts from one directory without changing filenames or checksums. Independent migration packaging and AppHost wiring remain open. |
-| 3–6. Branching, host conventions, manifest parity, and hosted CI | Open. |
+| 1. NativeAOT | A no-restore macOS ARM64 publish was attempted. It produced no artifact before the local process stalled and was stopped. Native artifact verification remains open. |
+| 2. Database split | ASP.NET Core accepts `OMNY_PLATFORM_DATABASE` and defaults to co-location. Both Aspire AppHosts now have an opt-in `OMNY_PLATFORM_DB_NAME` path with separate migrations and API readiness dependencies. The PostgreSQL runner accepts `OMNY_MIGRATION_DATABASE` for a direct migration connection and `OMNY_DB_MIGRATIONS` for validated file selection. The Aspire library, API host, and C# AppHost builds pass. TypeScript AppHost typecheck was unavailable because npm is not on PATH. See [deployment](deployment.md#separate-postgresql-connections). |
+| 3. Neon branching | External PostgreSQL and per-run database naming are supported. Neon branch creation and cleanup hooks remain open. |
+| 4. Host conventions | Existing environment-based host defaults remain. A cross-host configuration contract and smaller EventHost/TypeScript composition helpers remain open. |
+| 5. AppHost parity | C# and TypeScript AppHosts now express the opt-in split database and migration graph. Versioned resource manifests and parity verification remain open. |
+| 6. Hosted CI and Aspire policy | Open. |
 
 #### Priority 1: Near-Term C# WASM Plugins, Tenancy, and Access
 

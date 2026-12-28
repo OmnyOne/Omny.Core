@@ -18,6 +18,7 @@ else
     stack.WithCSharpWebApplication("ui", ["/**"], "../Blazor/Omny.Sample.Blazor.csproj", options => options.IsFrontend = true);
 stack.WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"], "../ApiHost/Omny.Sample.ApiHost.csproj", options =>
     {
+        options.UsesPlatformDatabase = builder.Configuration["OMNY_PLATFORM_DB_NAME"] is not null;
         if (oidc is not null)
             options.EnvironmentReferences["OMNY_TEST_OIDC_ISSUER"] = ReferenceExpression.Create($"{oidc.GetEndpoint("http")}");
         if (builder.ExecutionContext.IsRunMode)
@@ -31,6 +32,9 @@ stack.WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"], ".
     .WithPostgresOptions(postgres =>
     {
         postgres.DbName = "visits";
+        postgres.PlatformDbName = builder.Configuration["OMNY_PLATFORM_DB_NAME"];
+        postgres.DomainMigrationFiles = ["001_visits.sql", "002_outbox.sql", "003_scheduling.sql"];
+        postgres.PlatformMigrationFiles = ["004_tenants.sql", "005_auth_sessions.sql", "006_session_cleanup.sql"];
         postgres.TestDbNameApproach = TestDbNameApproach.Test_Prefix_Then_Per_Run_Guid;
         postgres.MigrationProject = "../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj";
         postgres.ScriptsDirectory = "../Api/migrations";

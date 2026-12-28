@@ -69,6 +69,8 @@ Both runs can use the original scripts directory. Set `OMNY_DB_MIGRATIONS` to a 
 
 Omit the variable to apply the entire directory. The runner validates the selection before connecting and applies selected files in filename order.
 
+For either checked-in Aspire AppHost, set `OMNY_PLATFORM_DB_NAME=omny_platform` to create a second database on the configured PostgreSQL server, run platform and domain migrations separately, pass `OMNY_PLATFORM_DATABASE` to the C# API, and make readiness wait for both migration resources. The C# AppHost applies the same connection and migration model. When unset, each AppHost runs all six migrations against the original shared database. External PostgreSQL test runs create both databases with the same per-run suffix when the admin connection is configured.
+
 For an existing database, the migration runner uses `OMNY_MIGRATION_DATABASE` when supplied, falling back to `OMNY_DATABASE`. This lets a deployment use a direct PostgreSQL connection for migrations and a pooled connection for runtime traffic. `OMNY_POSTGRES_ADMIN` continues to select the database creation path and takes precedence when set.
 
 ## Cloudflare target
