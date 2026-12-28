@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as aws from "@pulumi/aws";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
-import { addEventDelivery } from "./events.js";
+import { addEventDelivery, lambdaLogGroup } from "./events.js";
 
 const config = new pulumi.Config();
 const target = process.env.OMNY_DEPLOY_TARGET ?? "aws";
@@ -70,6 +70,8 @@ function deployAws() {
         role: role.name, policyArn: "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
     });
     const outbox = addEventDelivery(role, database, vpcConfig, config.getSecret("tenantDatabases") ?? "{}", telemetry);
+    const apiLogs = lambdaLogGroup("api");
+    outbox.subscribeRecovery("api", apiLogs);
     const lambda = new aws.lambda.Function("api", {
         role: role.arn,
         runtime: "dotnet10",
@@ -78,6 +80,7 @@ function deployAws() {
         code: new pulumi.asset.FileArchive(artifact),
         layers: [adapter, ...telemetry.layers],
         tracingConfig: { mode: "Active" },
+        loggingConfig: { logGroup: apiLogs.name, logFormat: "Text" },
         timeout: 15,
         memorySize: 512,
         vpcConfig,

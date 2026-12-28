@@ -9,6 +9,10 @@ public interface IEventTransport
     ValueTask SendAsync(EventEnvelope envelope, CancellationToken cancellationToken);
 }
 
+public enum OutboxFlushState { Drained, Pending, SendFailed }
+
+public readonly record struct OutboxFlushResult(int Published, OutboxFlushState State);
+
 public sealed class PostgresEvents(ITransactionalSql sql)
 {
     public ValueTask CommitAsync(Tenant tenant, EventEnvelope envelope, Func<ISql, CancellationToken, ValueTask> change,
@@ -36,7 +40,11 @@ public sealed class PostgresEvents(ITransactionalSql sql)
     }
 
     public async ValueTask<int> DispatchAsync(Tenant database, IEventTransport transport, string? sourceId = null,
-        int limit = 10, CancellationToken cancellationToken = default)
+        int limit = 10, CancellationToken cancellationToken = default) =>
+        (await FlushAsync(database, transport, sourceId, limit, cancellationToken)).Published;
+
+    public async ValueTask<OutboxFlushResult> FlushAsync(Tenant database, IEventTransport transport,
+        string? sourceId = null, int limit = 10, CancellationToken cancellationToken = default)
     {
         if (limit is < 1 or > 100)
             throw new ArgumentOutOfRangeException(nameof(limit));
@@ -46,6 +54,7 @@ public sealed class PostgresEvents(ITransactionalSql sql)
         for (; published < limit; published++)
         {
             var delivered = false;
+            var sendFailed = false;
             await sql.InTransactionAsync(database, async (session, token) =>
             {
                 var statement = sourceId is null
@@ -74,6 +83,7 @@ public sealed class PostgresEvents(ITransactionalSql sql)
                 catch (Exception error) when (!token.IsCancellationRequested)
                 {
                     activity?.SetStatus(ActivityStatusCode.Error, error.GetType().Name);
+                    sendFailed = true;
                     // Keep the row pending and move it behind previously unattempted rows.
                     await session.ExecuteAsync(database, new("""
                         UPDATE omny_outbox SET last_attempt_at = now(), attempts = attempts + 1 WHERE id = @id
@@ -87,11 +97,27 @@ public sealed class PostgresEvents(ITransactionalSql sql)
                     """, new SqlParameter("id", envelope.Id)), token);
                 delivered = true;
             }, cancellationToken);
+            if (sendFailed)
+                return new(published, OutboxFlushState.SendFailed);
             if (!delivered)
                 break;
         }
-        return published;
+
+        if (sourceId is null)
+            return new(published, published == limit ? OutboxFlushState.Pending : OutboxFlushState.Drained);
+
+        // A competing dispatcher may hold a lock, or this invocation may have exhausted its batch.
+        var pending = await sql.QueryAsync(database, new("""
+            SELECT 1::bigint FROM omny_outbox WHERE source_id = @source AND sent_at IS NULL LIMIT 1
+            """, new SqlParameter("source", sourceId)), row => row.GetInt64(0), cancellationToken);
+        return new(published, pending.Count == 0 ? OutboxFlushState.Drained : OutboxFlushState.Pending);
     }
+
+    public ValueTask<IReadOnlyList<string>> FindPendingSourcesAsync(Tenant database, string[] sourceIds,
+        CancellationToken cancellationToken = default) =>
+        sql.QueryAsync(database, new("""
+            SELECT DISTINCT source_id FROM omny_outbox WHERE sent_at IS NULL AND source_id = ANY(@sources)
+            """, new SqlParameter("sources", sourceIds)), row => row.GetString(0), cancellationToken);
 
     public ValueTask ConsumeAsync(EventEnvelope envelope, string invocationId, string consumer,
         Func<ISql, DurableEventHandlers> handlers, CancellationToken cancellationToken = default)

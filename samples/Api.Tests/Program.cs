@@ -1,3 +1,5 @@
+using System.IO.Compression;
+using System.Text.Json;
 using Amazon.Runtime;
 using Amazon.SQS;
 using Amazon.SQS.Model;
@@ -41,7 +43,8 @@ await events.CommitAsync(tenant, envelope, async (session, token) =>
     await session.ExecuteAsync(tenant, statements.Insert(visit), token);
 });
 var transport = new RecordingTransport();
-Check(await events.DispatchAsync(tenant, transport, source) == 0, "A failed delivery was marked sent.");
+Check(await events.FlushAsync(tenant, transport, source) == new OutboxFlushResult(0, OutboxFlushState.SendFailed),
+    "A failed delivery did not surface a retryable result.");
 Check(await CountAsync("SELECT attempts::bigint FROM omny_outbox WHERE id = @id") == 1, "The failure was not recorded.");
 Check(await events.DispatchAsync(tenant, transport, source) == 1, "Recovery did not send the pending event.");
 Check(transport.Delivered == envelope.Id, "Recovery changed the event ID.");
@@ -53,6 +56,57 @@ await events.ConsumeAsync(consumed, "invocation-2", "default", session => VisitE
 var receipts = await sql.QueryAsync(tenant, statements.Receipt(tenant.Id, visit.Id), row => row.GetString(0), default);
 Check(receipts.SequenceEqual([source]), "The delivery receipt was missing or showed the wrong source.");
 Console.WriteLine("PASS delivery recovery, sent state, consumer deduplication and correlation");
+
+var invocation = Guid.NewGuid().ToString("D");
+var otherInvocation = Guid.NewGuid().ToString("D");
+var followUp = envelope with { Id = Guid.NewGuid(), SourceId = invocation };
+var secondFollowUp = envelope with { Id = Guid.NewGuid(), SourceId = invocation };
+var unrelated = envelope with { Id = Guid.NewGuid(), SourceId = otherInvocation };
+var triggeringVisit = visit with { Id = Guid.NewGuid().ToString("N") };
+await sql.ExecuteAsync(tenant, statements.Insert(triggeringVisit), default);
+var triggering = VisitEvents.CreateEnvelope(triggeringVisit, source);
+
+await events.ConsumeAsync(triggering, invocation, "follow-up-test", session =>
+{
+    var handlers = VisitEvents.Register(session, statements);
+    return OutboxFollowUps.Register(handlers, session, followUp, secondFollowUp);
+});
+await events.CommitAsync(tenant, unrelated, (_, _) => ValueTask.CompletedTask);
+var targeted = new RecordingTransport();
+Check(await events.FlushAsync(tenant, targeted, invocation) == new OutboxFlushResult(0, OutboxFlushState.SendFailed),
+    "A follow-up publish failure was not reported.");
+Check(await events.FlushAsync(tenant, targeted, invocation, limit: 1) == new OutboxFlushResult(1, OutboxFlushState.Pending),
+    "The scoped flush did not report the committed follow-up left by its limit.");
+Check(await events.FlushAsync(tenant, targeted, invocation, limit: 1) == new OutboxFlushResult(1, OutboxFlushState.Drained),
+    "The second scoped flush did not finish the invocation.");
+Check((await events.FindPendingSourcesAsync(tenant, [invocation, otherInvocation])).SequenceEqual([otherInvocation]),
+    "The recovery lookup included a drained invocation or omitted a pending one.");
+Check(await events.FlushAsync(tenant, targeted, otherInvocation) == new OutboxFlushResult(1, OutboxFlushState.Drained),
+    "Recovery touched another invocation.");
+Check(targeted.Delivered == unrelated.Id, "The unrelated event was not preserved for its own recovery.");
+Console.WriteLine("PASS follow-up event flush, pending-state reporting, and invocation isolation");
+
+var runtimeTimeout = Guid.NewGuid().ToString("D");
+var runtimeError = Guid.NewGuid().ToString("D");
+var healthy = Guid.NewGuid().ToString("D");
+var logBatch = new
+{
+    messageType = "DATA_MESSAGE",
+    logEvents = new[]
+    {
+        new { message = $"[WARNING] {LambdaOutboxRecovery.Message(invocation, "send_failed")}" },
+        new { message = LambdaOutboxRecovery.Message(invocation, "pending") },
+        new { message = $"REPORT RequestId: {runtimeTimeout}\tDuration: 3000.0 ms\tStatus: timeout" },
+        new { message = $"REPORT RequestId: {runtimeError}\tStatus: error\tError Type: Runtime.ExitError" },
+        new { message = $"REPORT RequestId: {healthy}\tDuration: 1.0 ms" },
+        new { message = LambdaOutboxRecovery.Message("not-an-id", "pending") }
+    }
+};
+var parsed = await LambdaOutboxRecovery.ReadSourceIdsAsync(Compress(JsonSerializer.SerializeToUtf8Bytes(logBatch)), default);
+Check(parsed.ToHashSet().SetEquals([invocation, runtimeTimeout, runtimeError]), "Recovery sources were not parsed or deduplicated.");
+Check((await LambdaOutboxRecovery.ReadSourceIdsAsync(Compress("""{"messageType":"CONTROL_MESSAGE"}"""u8.ToArray()), default)).Count == 0,
+    "A CloudWatch delivery probe triggered recovery.");
+Console.WriteLine("PASS CloudWatch failure signals, deduplication, and subscription probe handling");
 
 if (Environment.GetEnvironmentVariable("OMNY_TEST_SQS_ENDPOINT") is { } endpoint)
 {
@@ -90,10 +144,31 @@ async ValueTask<long> CountAsync(string statement)
     return counts.Single();
 }
 
+static string Compress(byte[] payload)
+{
+    using var compressed = new MemoryStream();
+    using (var gzip = new GZipStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+        gzip.Write(payload);
+    return Convert.ToBase64String(compressed.ToArray());
+}
+
 static void Check(bool condition, string failure)
 {
     if (!condition)
         throw new InvalidOperationException(failure);
+}
+
+internal static class OutboxFollowUps
+{
+    public static DurableEventHandlers Register(DurableEventHandlers handlers, ISql session, params EventEnvelope[] followUps)
+    {
+        handlers.Subscribe<VisitRecorded>(VisitRecordedOmnyEvent.Name, async (visit, delivery, token) =>
+        {
+            foreach (var next in followUps)
+                await PostgresEvents.EnqueueAsync(session, visit.Tenant, next with { SourceId = delivery.InvocationId }, token);
+        });
+        return handlers;
+    }
 }
 
 internal sealed class ExpectedFailure : Exception;

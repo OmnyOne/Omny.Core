@@ -3,6 +3,13 @@ import * as pulumi from "@pulumi/pulumi";
 
 type Handler = { events: string[]; zip?: string };
 
+export function lambdaLogGroup(name: string) {
+    return new aws.cloudwatch.LogGroup(`${name}-logs`, {
+        name: `/omny/${pulumi.getProject()}/${pulumi.getStack()}/${name}`,
+        retentionInDays: 7
+    });
+}
+
 export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<string>,
     vpcConfig: aws.types.input.lambda.FunctionVpcConfig | undefined, overrides: pulumi.Input<string>,
     telemetry: { layers: pulumi.Input<string>[]; variables: Record<string, string> }) {
@@ -44,7 +51,7 @@ export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<s
         });
     }
 
-    function createFunction(name: string, zip: string, consume?: aws.sqs.Queue) {
+    function createFunction(name: string, zip: string, logs: aws.cloudwatch.LogGroup, consume?: aws.sqs.Queue) {
         const role = new aws.iam.Role(`event-${name}-role`, {
             assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" })
         });
@@ -69,27 +76,57 @@ export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<s
             code: new pulumi.asset.FileArchive(zip), role: role.arn, vpcConfig, timeout: 30, memorySize: 256,
             layers: telemetry.layers,
             tracingConfig: { mode: "Active" },
+            loggingConfig: { logGroup: logs.name, logFormat: "Text" },
             environment: { variables: { ...variables, ...telemetry.variables,
                 OTEL_SERVICE_NAME: `omny-event-${name}`, OMNY_EVENT_CONSUMER: name } }
         }, { dependsOn: receive ? [execution, send, receive, xray] : [execution, send, xray] });
     }
 
+    const recovery = createFunction("recovery", artifact, lambdaLogGroup("event-recovery"));
+    const logsRecovery = process.env.OMNY_OUTBOX_LOG_RECOVERY !== "0";
+    const account = aws.getCallerIdentityOutput().accountId;
+    function subscribeRecovery(name: string, source: aws.cloudwatch.LogGroup) {
+        if (!logsRecovery) return;
+        const permission = new aws.lambda.Permission(`${name}-recovery-logs`, {
+            action: "lambda:InvokeFunction", function: recovery.name, principal: "logs.amazonaws.com",
+            sourceAccount: account,
+            sourceArn: pulumi.interpolate`${source.arn}:*`
+        });
+        new aws.cloudwatch.LogSubscriptionFilter(`${name}-recovery`, {
+            logGroup: source.name, destinationArn: recovery.arn,
+            filterPattern: '?OMNY_OUTBOX_RECOVERY_REQUIRED ?"Status: error" ?"Status: timeout"'
+        }, { dependsOn: permission });
+    }
+
     for (const [name, queue] of queues) {
-        const consumer = createFunction(name, handlers[name].zip ?? artifact, queue);
+        const logs = lambdaLogGroup(`event-${name}`);
+        const consumer = createFunction(name, handlers[name].zip ?? artifact, logs, queue);
+        subscribeRecovery(`event-${name}`, logs);
         new aws.lambda.EventSourceMapping(`event-${name}`, {
             eventSourceArn: queue.arn, functionName: consumer.arn, batchSize: 10,
             functionResponseTypes: ["ReportBatchItemFailures"]
         });
     }
 
-    const recovery = createFunction("recovery", artifact);
-    const schedule = new aws.cloudwatch.EventRule("outbox-recovery", { scheduleExpression: "rate(1 minute)" });
-    const invoke = new aws.lambda.Permission("outbox-schedule", {
-        action: "lambda:InvokeFunction", function: recovery.name, principal: "events.amazonaws.com", sourceArn: schedule.arn
+    const scheduleGroup = new aws.scheduler.ScheduleGroup("outbox");
+    const scheduler = new aws.iam.Role("outbox-scheduler", {
+        assumeRolePolicy: pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+            Effect: "Allow", Action: "sts:AssumeRole", Principal: { Service: "scheduler.amazonaws.com" },
+            Condition: { StringEquals: { "aws:SourceAccount": account, "aws:SourceArn": scheduleGroup.arn } }
+        }] })
     });
-    new aws.cloudwatch.EventTarget("outbox-recovery", {
-        rule: schedule.name, arn: recovery.arn, input: JSON.stringify({ recover: true })
+    const invoke = new aws.iam.RolePolicy("outbox-scheduler-invoke", {
+        role: scheduler.id,
+        policy: pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+            Effect: "Allow", Action: "lambda:InvokeFunction", Resource: recovery.arn
+        }] })
+    });
+    new aws.scheduler.Schedule("outbox-recovery", {
+        groupName: scheduleGroup.name,
+        scheduleExpression: "rate(1 minute)",
+        flexibleTimeWindow: { mode: "OFF" },
+        target: { arn: recovery.arn, roleArn: scheduler.arn, input: JSON.stringify({ recover: true }) }
     }, { dependsOn: invoke });
 
-    return { variables, apiSend: sendPolicy("api-outbox-send", apiRole) };
+    return { variables, apiSend: sendPolicy("api-outbox-send", apiRole), subscribeRecovery };
 }

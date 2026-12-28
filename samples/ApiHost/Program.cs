@@ -81,25 +81,46 @@ if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
 }
 app.Use(async (context, next) =>
 {
+    var requestFailed = false;
     try
     {
         await next(context);
     }
+    catch
+    {
+        requestFailed = true;
+        throw;
+    }
     finally
     {
-        if (aws && !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+        if (aws && !context.Request.Path.StartsWithSegments("/health")
+            && context.Features.Get<OmnyRequestIdentity>() is { } identity)
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            try
+            var reason = requestFailed || context.Response.StatusCode >= 500 ? "http_5xx" : null;
+            if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
             {
-                var tenant = await tenants.FindAsync(context.Request.Host.Host, deadline.Token);
-                if (tenant is not null && context.Features.Get<OmnyRequestIdentity>() is { } identity)
-                    await events.DispatchAsync(tenant, transport, identity.EventSourceId, cancellationToken: deadline.Token);
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                try
+                {
+                    var tenant = await tenants.FindAsync(context.Request.Host.Host, deadline.Token);
+                    if (tenant is not null)
+                    {
+                        var result = await events.FlushAsync(tenant, transport, identity.EventSourceId,
+                            cancellationToken: deadline.Token);
+                        if (result.State != OutboxFlushState.Drained)
+                            reason = result.State == OutboxFlushState.SendFailed ? "send_failed" : "pending";
+                    }
+                }
+                catch (Exception error)
+                {
+                    reason = "flush_interrupted";
+                    app.Logger.LogWarning("Outbox flush interrupted for {SourceId}: {ErrorType}",
+                        identity.EventSourceId, error.GetType().Name);
+                }
             }
-            catch (Exception error)
-            {
-                app.Logger.LogWarning(error, "Deferred outbox delivery for {RequestId}", context.TraceIdentifier);
-            }
+
+            if (reason is not null)
+                app.Logger.LogWarning("{OutboxRecoverySignal}", LambdaOutboxRecovery.Message(identity.EventSourceId, reason));
         }
     }
 });
