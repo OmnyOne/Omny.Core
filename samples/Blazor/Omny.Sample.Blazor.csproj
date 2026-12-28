@@ -10,7 +10,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
-    <StaticWebAssetFingerprintPattern Include="JSModule" Pattern="assets/*.mjs" Expression="#[.{fingerprint}]!" />
+    <StaticWebAssetFingerprintPattern Include="JSModule" Pattern="*.mjs" Expression="#[.{fingerprint}]!" />
   </ItemGroup>
   <Target Name="GenerateOmnyPwa" AfterTargets="Publish">
     <Exec Command="node &quot;$(MSBuildProjectDirectory)/../Pwa/build.mjs&quot; &quot;$(PublishDir)wwwroot&quot; blazor" />

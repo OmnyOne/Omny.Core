@@ -41,7 +41,7 @@ npm run deploy
 
 Set encrypted Pulumi config `tenants` to a JSON object keyed by public domain when supplying tenant mappings through deployment configuration. Each entry requires `id`, `ownerSubject`, and an `ownerIssuer` or `issuer`. Include `issuer` and `audience` for OIDC and optional `type`, `subtype`, and IANA `timeZone` for features. With no configured mapping the API looks for the domain in the tenant configuration database. CloudFront overwrites the tenant header, injects the API origin credential for each API route, and disables caches for both UI and API paths. Configure DNS to point to the `dnsTarget` output.
 
-Build one frontend and deploy its entire PWA web root to Pages. Use Node.js 24 or later for the release asset generator. Both builds emit revalidation headers and immutable paths for tenant modules.
+Build one frontend and deploy its entire PWA web root to Pages. Use Node.js 24 or later for the release asset generator. Both builds emit revalidation headers and immutable paths for tenant modules. A Release publish of the Blazor sample runs a validation hook that checks its generated index references existing fingerprinted tenant loader and Blazor bootstrap files; this check is also run by `dotnet publish` below.
 
 When a new service worker installs, it calls `skipWaiting`, then claims clients. Existing controlled tabs reload once on `controllerchange` and load the new uncached root and fingerprinted shell.
 
