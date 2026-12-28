@@ -5,21 +5,25 @@ using Amazon.SQS.Model;
 using Omny.Core.Events;
 using Omny.Core.Events.Postgres;
 using Omny.Core.Events.Sqs;
-using Omny.Sample.Api;
+using Microsoft.Extensions.Configuration;
+
+namespace Omny.Core.AspNet;
 
 internal sealed class FlociOutboxQueue : IEventTransport, IDisposable
 {
     private readonly AmazonSQSClient client;
     private readonly string queueName;
     private readonly PostgresEvents events;
-    private readonly IVisitStatements statements;
+    private readonly IServiceProvider services;
+    private readonly OmnyEventHandlers handlers;
     private volatile Queue? queue;
 
-    public FlociOutboxQueue(IConfiguration configuration, string queueName, PostgresEvents events, IVisitStatements statements)
+    public FlociOutboxQueue(IConfiguration configuration, string queueName, PostgresEvents events, IServiceProvider services, OmnyEventHandlers handlers)
     {
         this.queueName = queueName;
         this.events = events;
-        this.statements = statements;
+        this.services = services;
+        this.handlers = handlers;
         var endpoint = configuration["AWS_ENDPOINT_URL"] ??
             throw new InvalidOperationException("The local SQS queue requires the Floci endpoint from Aspire.");
         client = new AmazonSQSClient(new BasicAWSCredentials("test", "test"), new AmazonSQSConfig
@@ -78,7 +82,7 @@ internal sealed class FlociOutboxQueue : IEventTransport, IDisposable
         foreach (var message in batch.Messages ?? [])
         {
             await events.ConsumeAsync(DurableEvents.Deserialize(message.Body), Guid.NewGuid().ToString("D"), "default",
-                session => VisitEvents.Register(session, statements), token);
+                session => handlers(services, session), token);
             await client.DeleteMessageAsync(active.Url, message.ReceiptHandle, token);
         }
     }

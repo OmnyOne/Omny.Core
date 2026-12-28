@@ -1,0 +1,228 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Amazon.SQS;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Omny.Core.Events;
+using Omny.Core.Events.Postgres;
+using Omny.Core.Events.Sql;
+using Omny.Core.Events.Sqs;
+using Omny.Core.Sql;
+using Omny.Core.Sql.Dapper;
+using Omny.Core.Telemetry;
+using Omny.Core.Tenancy;
+using Omny.Core.Web;
+
+namespace Omny.Core.AspNet;
+
+public static class OmnyAspNetCore
+{
+    public static WebApplicationBuilder AddOmnyAspNetCore(this WebApplicationBuilder builder,
+        Action<OmnyAspNetCoreOptions>? configure = null)
+    {
+        var options = new OmnyAspNetCoreOptions(builder.Services);
+        configure?.Invoke(options);
+        var services = builder.Services;
+        var config = builder.Configuration;
+        var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
+        var allowLoopback = builder.Environment.IsDevelopment();
+        services.AddSingleton(options);
+        services.TryAddSingleton(_ => JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?? "{}",
+            OmnyHostJson.Default.DictionaryStringOmnyTenantSettings)
+            ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain."));
+        services.AddOmnyTracing(options.ServiceName);
+        if (options.EnableOpenApi ?? allowLoopback)
+            services.AddOpenApi(settings => settings.AddOperationTransformer<OmnyOpenApiParameters>());
+
+        services.TryAddSingleton(provider =>
+        {
+            var overrides = JsonSerializer.Deserialize(config["OMNY_TENANT_DATABASES_JSON"] ?? "{}", OmnyHostJson.Default.DictionaryStringString) ?? new();
+            return config.GetOmnyDatabases((tenant, _) => ValueTask.FromResult(
+                overrides.GetValueOrDefault(tenant.Id) ?? config.GetSection("Omny:TenantDatabases")[tenant.Id]));
+        });
+        services.TryAddSingleton<PostgresSql>();
+        services.TryAddSingleton<ITransactionalSql>(provider => provider.GetRequiredService<PostgresSql>());
+        services.TryAddSingleton<ISql>(provider => provider.GetRequiredService<ITransactionalSql>());
+        services.TryAddSingleton(provider => new OmnyConfigurationDatabase(new PostgresSql(
+            new TenantDatabases(provider.GetRequiredService<TenantDatabases>().Primary))));
+        services.TryAddSingleton(provider => new PostgresTenantConfiguration(provider.GetRequiredService<OmnyConfigurationDatabase>().Sql));
+        services.TryAddSingleton<ITenantDefinitions>(provider =>
+        {
+            var entries = provider.GetRequiredService<Dictionary<string, OmnyTenantSettings>>();
+            var profiles = entries.Values.Select(entry => new Tenant(entry.Id)
+            {
+                Type = entry.Type, Subtype = entry.Subtype, TimeZone = entry.TimeZone
+            }).Distinct();
+            var domains = entries.Select(entry =>
+            {
+                var ownerIssuer = entry.Value.OwnerIssuer ?? entry.Value.Issuer;
+                if (string.IsNullOrWhiteSpace(ownerIssuer) || string.IsNullOrWhiteSpace(entry.Value.OwnerSubject))
+                    throw new InvalidOperationException($"Configure an owner issuer and subject for {entry.Key}.");
+                return new TenantDomain(entry.Key, entry.Value.Id, new(ownerIssuer, entry.Value.OwnerSubject));
+            });
+            return new TenantDefinitions(profiles, domains);
+        });
+        services.TryAddSingleton(provider => new TenantDirectory(provider.GetRequiredService<ITenantDefinitions>(),
+            provider.GetRequiredService<PostgresTenantConfiguration>()));
+        services.TryAddSingleton<ITenantDirectory>(provider => provider.GetRequiredService<TenantDirectory>());
+        services.TryAddSingleton<ITenantOidcProvider, ConfiguredTenantOidc>();
+        services.TryAddSingleton<IBrowserSessionStore>(provider => new PostgresBrowserSessions(provider.GetRequiredService<OmnyConfigurationDatabase>().Sql));
+        services.TryAddSingleton<BrowserSessions>();
+        services.TryAddSingleton(provider =>
+        {
+            var tenants = provider.GetRequiredService<ITenantDirectory>();
+            var oidc = provider.GetRequiredService<ITenantOidcProvider>();
+            return new BrowserSessionEndpoints(tenants, oidc, provider.GetRequiredService<BrowserSessions>(),
+                tenants.AuthenticateTenantIdentity(oidc, allowLoopback), allowLoopback);
+        });
+        services.TryAddSingleton<PostgresEvents>();
+        services.TryAddSingleton<OmnyEventHandlers>(_ => (_, _) =>
+            throw new InvalidOperationException("Register OmnyEventHandlers to consume local events."));
+        if (config["OMNY_SQS_DEFAULT_QUEUE"] is not null)
+            services.TryAddSingleton<IAmazonSQS>(_ => new AmazonSQSClient());
+        if (!aws && config["OMNY_SQS_LOCAL_QUEUE_NAME"] is { Length: > 0 } queueName)
+            services.TryAddSingleton(provider => new FlociOutboxQueue(config, queueName, provider.GetRequiredService<PostgresEvents>(),
+                provider, provider.GetRequiredService<OmnyEventHandlers>()));
+        services.TryAddSingleton<IEventTransport>(provider =>
+        {
+            if (provider.GetService<FlociOutboxQueue>() is { } queue)
+                return queue;
+            if (provider.GetService<IAmazonSQS>() is { } sqs)
+                return SqsEvents.FromEnvironment(sqs);
+            if (aws)
+                throw new InvalidOperationException("Configure SQS for the Lambda outbox.");
+            return new LocalEvents(provider.GetRequiredService<PostgresEvents>(), provider,
+                provider.GetRequiredService<OmnyEventHandlers>());
+        });
+        if (!aws)
+            services.AddHostedService(provider => new LocalOutboxPump(provider.GetRequiredService<PostgresEvents>(),
+                provider.GetRequiredService<IEventTransport>(),
+                [new Tenant(""), .. config.GetSection("Omny:TenantDatabases").GetChildren().Select(item => new Tenant(item.Key))],
+                provider.GetService<FlociOutboxQueue>(), provider.GetRequiredService<ILogger<LocalOutboxPump>>()));
+        return builder;
+    }
+
+    public static IHttpEndpoints UseOmnyAspNetCore(this WebApplication app)
+    {
+        var config = app.Configuration;
+        var services = app.Services;
+        var options = services.GetRequiredService<OmnyAspNetCoreOptions>();
+        var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
+        var tenants = services.GetRequiredService<ITenantDirectory>();
+        var sessions = services.GetRequiredService<BrowserSessionEndpoints>();
+        if (options.EnableOpenApi ?? app.Environment.IsDevelopment())
+            app.MapOpenApi("/api/openapi/{documentName}.json");
+        app.UseOmnyRequestIdentity(aws);
+        if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
+        {
+            var expected = Encoding.UTF8.GetBytes(originSecret);
+            app.Use(async (context, next) =>
+            {
+                if (context.Request.Path == "/_omny/lambda")
+                {
+                    context.Response.StatusCode = StatusCodes.Status204NoContent;
+                    return;
+                }
+                var headers = context.Request.Headers;
+                var credential = Encoding.UTF8.GetBytes(headers["X-Omny-Origin-Secret"].ToString());
+                var domain = headers["X-Omny-Tenant-Domain"].ToString();
+                if (!CryptographicOperations.FixedTimeEquals(credential, expected)
+                    || Uri.CheckHostName(domain) != UriHostNameType.Dns)
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return;
+                }
+                context.Request.Host = new HostString(domain);
+                await next(context);
+            });
+        }
+        sessions.UseCsrfProtection(app);
+        app.Use(async (context, next) =>
+        {
+            var failed = false;
+            try { await next(context); }
+            catch { failed = true; throw; }
+            finally
+            {
+                if (aws && !context.Request.Path.StartsWithSegments("/health")
+                    && context.Features.Get<OmnyRequestIdentity>() is { } identity)
+                {
+                    var reason = failed || context.Response.StatusCode >= 500 ? "http_5xx" : null;
+                    if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+                    {
+                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        try
+                        {
+                            var tenant = await tenants.FindAsync(context.Request.Host.Host, deadline.Token);
+                            if (tenant is not null)
+                            {
+                                var result = await services.GetRequiredService<PostgresEvents>().FlushAsync(tenant,
+                                    services.GetRequiredService<IEventTransport>(), identity.EventSourceId, cancellationToken: deadline.Token);
+                                if (result.State != OutboxFlushState.Drained)
+                                    reason = result.State == OutboxFlushState.SendFailed ? "send_failed" : "pending";
+                            }
+                        }
+                        catch (Exception error)
+                        {
+                            reason = "flush_interrupted";
+                            app.Logger.LogWarning("Outbox flush interrupted for {SourceId}: {ErrorType}", identity.EventSourceId, error.GetType().Name);
+                        }
+                    }
+                    if (reason is not null)
+                        app.Logger.LogWarning("{OutboxRecoverySignal}", LambdaOutboxRecovery.Message(identity.EventSourceId, reason));
+                }
+            }
+        });
+        sessions.Map(app);
+        app.MapGet("/health/ready", (RequestDelegate)(async context =>
+        {
+            try
+            {
+                var database = services.GetRequiredService<PostgresSql>();
+                if (options.RequiredMigration is { } migration && !await database.HasMigrationAsync(migration, context.RequestAborted))
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    return;
+                }
+                await database.CheckAsync(options.ReadinessSql ?? "SELECT 1", context.RequestAborted);
+                var queue = services.GetService<FlociOutboxQueue>();
+                context.Response.StatusCode = queue is null || await queue.IsHealthyAsync(context.RequestAborted) ? 200 : 503;
+            }
+            catch (Exception exception) when (exception is Npgsql.NpgsqlException or Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            }
+        }));
+        return app.MapOmnyApis(authenticateTenant: sessions.AuthenticateAsync);
+    }
+}
+
+public sealed record OmnyConfigurationDatabase(ISql Sql);
+
+internal sealed class ConfiguredTenantOidc(Microsoft.Extensions.Configuration.IConfiguration configuration,
+    Dictionary<string, OmnyTenantSettings> deployment) : ITenantOidcProvider
+{
+    public ValueTask<TenantOidc?> FindAsync(Tenant tenant, CancellationToken cancellationToken)
+    {
+        var section = configuration.GetSection("Omny:Oidc").GetSection(tenant.Id);
+        var configured = deployment.Values.Where(candidate => candidate.Id == tenant.Id).ToArray();
+        if (configured.Select(candidate => (candidate.Issuer, candidate.Audience)).Distinct().Skip(1).Any())
+            throw new InvalidOperationException($"Aliases for tenant '{tenant.Id}' must share one OIDC configuration.");
+        return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? configured.FirstOrDefault()?.Issuer, UriKind.Absolute, out var issuer)
+            && (section["Audience"] ?? configured.FirstOrDefault()?.Audience) is { Length: > 0 } audience ? new TenantOidc(issuer, audience) : null);
+    }
+}
+
+public sealed record OmnyTenantSettings(string Id, string? Issuer, string? Audience, string? Type, string? Subtype,
+    string? TimeZone, string? OwnerIssuer, string? OwnerSubject);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(Dictionary<string, OmnyTenantSettings>))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
+internal partial class OmnyHostJson : JsonSerializerContext;

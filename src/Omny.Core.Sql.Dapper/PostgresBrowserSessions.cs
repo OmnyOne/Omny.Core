@@ -1,7 +1,7 @@
 using Omny.Core.Sql;
 using Omny.Core.Tenancy;
 
-namespace Omny.Sample.Api;
+namespace Omny.Core.Sql.Dapper;
 
 public sealed class PostgresBrowserSessions(ISql sql) : IBrowserSessionStore
 {

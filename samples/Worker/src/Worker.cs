@@ -2,6 +2,7 @@ using Omny.Core.Events;
 using Omny.Core.SharpFlare;
 using Omny.Core.Sql;
 using Omny.Core.Tenancy;
+using Omny.Core.Web;
 using Omny.Sample.Api;
 using SharpFlare;
 
@@ -16,14 +17,13 @@ public sealed class Worker : WorkerEntrypoint
         var statements = new VisitStatements(useSqlite: true);
         var visits = new VisitsApi(tenants, database, statements, new D1VisitWriter(database, statements));
 
-        var router = new CfRouter();
-        var requestId = Guid.NewGuid().ToString("N");
-        var endpoints = new WorkerEndpoints(router, requestId: requestId);
-        StatusApiOmnyEndpoints.Map(endpoints);
-        VisitsApiOmnyEndpoints.Map(endpoints, visits);
-        Scheduling.Map(endpoints, tenants, database, useSqlite: true);
-        TenantProfileApiOmnyEndpoints.Map(endpoints, new TenantProfileApi(tenants, TenantFeatures.Frontend()));
-        return (await router.RunAsync(request, env, context)).WithHeader("X-Request-ID", requestId);
+        return await OmnyWorker.RunAsync(request, env, context, endpoints =>
+        {
+            StatusApiOmnyEndpoints.Map(endpoints);
+            VisitsApiOmnyEndpoints.Map(endpoints, visits);
+            Scheduling.Map(endpoints, tenants, database, useSqlite: true);
+            TenantProfileEndpoints.Map(endpoints, tenants, TenantFeatures.Frontend());
+        });
     }
 }
 

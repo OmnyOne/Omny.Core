@@ -1,10 +1,12 @@
 # Platform roadmap
 
+The self-contained [architecture handoff](architecture-handoff.md) consolidates the purpose, repository structure, integration choices, runtime contracts, current status, roadmap, and open questions for planning future restructures without inspecting the source tree. This file keeps the detailed tenant customization roadmap.
+
 The first tenant-customization slice is in the scheduling sample. It uses the same C# API library on ASP.NET Core with PostgreSQL and SharpFlare with D1. The TypeScript library implements the same scope order and supports scoped handlers on exact method and path pairs.
 
 ## Current progress
 
-The repository includes shared C# and TypeScript tenant profiles, browser sessions, authorization, scoped routing and sample SPAs. The API sample generates a development OpenAPI document. PostgreSQL outbox delivery and Floci SQS are exercised locally, and the Worker sample runs on SharpFlare with D1. Source integration and private CI access are described in the [integration guide](integration.md).
+The repository includes shared C# and TypeScript tenant profiles, browser sessions, authorization, scoped routing and sample SPAs. ASP.NET Core hosts use `AddOmnyAspNetCore` and `UseOmnyAspNetCore` from `Omny.Core.AspNet.Hosting`; the options callback exposes `IServiceCollection` so an application can register replacements before defaults are added. Generic browser session, tenant configuration, local outbox delivery, Floci queue delivery, and the public tenant profile route live in shared libraries. The API sample generates a development OpenAPI document. PostgreSQL outbox delivery and Floci SQS are exercised locally, and the Worker sample runs on SharpFlare with D1. Source integration and private CI access are described in the [integration guide](integration.md).
 
 The GitHub Actions workflow has not yet been verified on GitHub-hosted runners. The PostgreSQL migrations and outbox integration suite passed locally against disposable PostgreSQL 18.3 and Floci 2.7.0 containers. Its parallel jobs cover library checks, database transactions and event routing, and both AppHost/frontend combinations. Durable D1 recovery, live deployments, production sign-in and administrative tenant provisioning remain open.
 
