@@ -147,7 +147,7 @@ app.MapGet("/health/ready", (RequestDelegate)(async context =>
 {
     try
     {
-        if (!await sql.HasMigrationAsync("005_auth_sessions.sql", context.RequestAborted))
+        if (!await sql.HasMigrationAsync("006_session_cleanup.sql", context.RequestAborted))
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;

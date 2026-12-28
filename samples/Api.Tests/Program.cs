@@ -57,6 +57,22 @@ var receipts = await sql.QueryAsync(tenant, statements.Receipt(tenant.Id, visit.
 Check(receipts.SequenceEqual([source]), "The delivery receipt was missing or showed the wrong source.");
 Console.WriteLine("PASS delivery recovery, sent state, consumer deduplication and correlation");
 
+var sessionStore = new PostgresBrowserSessions(sql);
+var sessionScope = new SessionScope(tenant.Id, "cleanup.example.test");
+var expiredHash = new string('a', 32) + Guid.NewGuid().ToString("N");
+var liveHash = new string('b', 32) + Guid.NewGuid().ToString("N");
+var sessionSubject = new TenantSubject("https://issuer.example.test", "cleanup-user");
+await sessionStore.CreateAsync(sessionScope, expiredHash, sessionSubject, default);
+await sessionStore.CreateAsync(sessionScope, liveHash, sessionSubject, default);
+await sql.ExecuteAsync(tenant, new SqlStatement("""
+    UPDATE omny_auth_sessions SET idle_expires_at = now() - interval '1 second' WHERE token_hash = @hash
+    """, new SqlParameter("hash", expiredHash)), default);
+Check(await sessionStore.CleanupExpiredAsync(1) == 1, "Cleanup did not remove one expired session.");
+Check(await sessionStore.FindAsync(sessionScope, liveHash, default) == sessionSubject, "Cleanup removed a live session.");
+Check(await sessionStore.CleanupExpiredAsync(1) == 0, "Cleanup did not drain the expired batch.");
+await sessionStore.RemoveAsync(sessionScope, liveHash, default);
+Console.WriteLine("PASS bounded expired session cleanup");
+
 var invocation = Guid.NewGuid().ToString("D");
 var otherInvocation = Guid.NewGuid().ToString("D");
 var followUp = envelope with { Id = Guid.NewGuid(), SourceId = invocation };
