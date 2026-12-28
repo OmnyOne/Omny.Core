@@ -40,11 +40,15 @@ cd deploy
 npm ci
 pulumi login "s3://$OMNY_PULUMI_STATE_BUCKET"
 pulumi stack init "$OMNY_PULUMI_STACK"    # first deployment only
+# Either use an externally managed database:
 pulumi config set database --secret      # prompt for the Npgsql connection string
+# Or omit database and configure a Neon project/branch below.
 pulumi config set originSecret --secret  # prompt for a high-entropy shared secret
 npm run plan
 npm run deploy
 ```
+
+For Pulumi-managed Neon on the AWS target, omit the `database` setting and set encrypted `neonApiKey` plus `neonOrgId`, `neonRegionId`, and `neonProjectName`. The branch defaults to `omny-<stack>` and can be set with `neonBranchName`. Optional settings are `neonDatabaseName` (`neondb`), `neonRoleName` (`neondb_owner`), `neonMinCu` (`0.25`), `neonMaxCu` (`2`), `neonSuspendTimeoutSeconds` (`300`), and `deleteNeonProjectOnDestroy` (`true`). The resource reuses a single exact-name project and matching branch when present, waits for Neon operations, and exports `neonProjectId` and `neonBranchId`. Its pooled connection URI flows to Lambda and event delivery as a Pulumi secret. Production and prod stacks are protected from accidental resource deletion by default; set `protectNeonProject` explicitly to override that behavior. A resource deletes a branch or project only when it created that resource. The AWS route-manifest deployment and Neon provisioning still need a live-account preview and deployment.
 
 Set encrypted Pulumi config `tenants` to a JSON object keyed by public domain when supplying tenant mappings through deployment configuration. Each entry requires `id`, `ownerSubject`, and an `ownerIssuer` or `issuer`. Include `issuer` and `audience` for OIDC and optional `type`, `subtype`, and IANA `timeZone` for features. With no configured mapping the API looks for the domain in the tenant configuration database. CloudFront overwrites the tenant header, injects the API origin credential for each API route, and disables caches for both UI and API paths. Configure DNS to point to the `dnsTarget` output.
 

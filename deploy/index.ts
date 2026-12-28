@@ -3,6 +3,7 @@ import * as aws from "@pulumi/aws";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 import { addEventDelivery, lambdaLogGroup } from "./events.js";
+import { NeonDatabase } from "./neon.js";
 import { apiOriginId, apiOriginsForRoutes, parseApiOriginEndpoints } from "./origins.js";
 
 const config = new pulumi.Config();
@@ -29,6 +30,8 @@ export const entrypoint = cloud.entrypoint;
 export const databaseId = cloud.databaseId;
 export const dnsTarget = cloud.target;
 export const pagesProject = pages.name;
+export const neonProjectId = "neonProjectId" in cloud ? cloud.neonProjectId : undefined;
+export const neonBranchId = "neonBranchId" in cloud ? cloud.neonBranchId : undefined;
 
 function deployAws() {
     const domain = required("OMNY_PUBLIC_DOMAIN");
@@ -42,7 +45,12 @@ function deployAws() {
     }
     const vpcConfig = subnetIds.length ? { subnetIds, securityGroupIds } : undefined;
     const originSecret = config.requireSecret("originSecret");
-    const database = config.requireSecret("database");
+    let database = config.getSecret("database");
+    let neonDatabase: NeonDatabase | undefined;
+    if (!database) {
+        neonDatabase = provisionNeonDatabase();
+        database = neonDatabase.connectionString;
+    }
     const tenantConfiguration = config.getSecret("tenants") ?? pulumi.secret("{}");
     const managedOriginName = process.env.OMNY_MANAGED_API_ORIGIN ?? "api";
     const externalOrigins = parseApiOriginEndpoints(process.env.OMNY_API_ORIGINS_JSON ?? "{}");
@@ -162,7 +170,32 @@ function deployAws() {
         restrictions: { geoRestriction: { restrictionType: "none" } },
         viewerCertificate: { acmCertificateArn: certificate, sslSupportMethod: "sni-only", minimumProtocolVersion: "TLSv1.2_2021" }
     });
-    return { entrypoint: `https://${domain}`, target: cdn.domainName, databaseId: undefined };
+    return {
+        entrypoint: `https://${domain}`, target: cdn.domainName, databaseId: undefined,
+        ...(neonDatabase ? { neonProjectId: neonDatabase.projectId, neonBranchId: neonDatabase.branchId } : {})
+    };
+}
+
+function provisionNeonDatabase() {
+    const stack = pulumi.getStack();
+    const projectName = config.require("neonProjectName");
+    const branchName = config.get("neonBranchName") ?? `omny-${stack.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "")}`;
+    return new NeonDatabase("neon-database", {
+        apiKey: config.requireSecret("neonApiKey"),
+        orgId: config.require("neonOrgId"),
+        regionId: config.require("neonRegionId"),
+        projectName,
+        branchName,
+        databaseName: config.get("neonDatabaseName") ?? "neondb",
+        roleName: config.get("neonRoleName") ?? "neondb_owner",
+        pooled: true,
+        minCu: config.getNumber("neonMinCu") ?? 0.25,
+        maxCu: config.getNumber("neonMaxCu") ?? 2,
+        suspendTimeoutSeconds: config.getNumber("neonSuspendTimeoutSeconds") ?? 300,
+        deleteProjectOnDestroy: config.getBoolean("deleteNeonProjectOnDestroy") ?? true
+    }, {
+        protect: config.getBoolean("protectNeonProject") ?? ["prod", "production"].includes(stack.toLowerCase())
+    });
 }
 
 function deployCloudflare() {
