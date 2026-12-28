@@ -22,6 +22,13 @@ if (app === "blazor") {
         throw new Error("The published Blazor index must reference fingerprinted PWA and WebAssembly scripts.");
     for (const reference of references)
         await access(join(output, reference));
+
+    const frameworkAssets = await files(join(output, "_framework"));
+    if (frameworkAssets.length === 0)
+        throw new Error("The published Blazor app must contain fingerprinted WebAssembly framework assets.");
+    const unhashedAssets = frameworkAssets.filter(asset => !/^.+\.[a-z0-9]{10}\.[^.]+$/.test(asset));
+    if (unhashedAssets.length > 0)
+        throw new Error(`Blazor framework assets must be fingerprinted: ${unhashedAssets.join(", ")}`);
 }
 
 if (app === "react") {
