@@ -25,6 +25,50 @@ jobs:
       - run: npm test --prefix src/omny-typescript
       - run: npm run build --prefix src/omny-typescript
 
+  postgres-events:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.3
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: omny_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d omny_tests"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      floci:
+        image: floci/floci:2.7.0
+        ports:
+          - 4566:4566
+    env:
+      OMNY_DATABASE: Host=localhost;Port=5432;Database=omny_tests;Username=postgres;Password=postgres
+      OMNY_DB_NAME: omny_tests
+      OMNY_TEST_SQS_ENDPOINT: http://localhost:4566
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Apply migrations
+        run: dotnet run --project src/Omny.Core.Postgres
+        env:
+          OMNY_DB_SCRIPTS: ${{ github.workspace }}/samples/Api/migrations
+      - name: Wait for Floci
+        run: |
+          for attempt in {1..30}; do
+            if (echo > /dev/tcp/127.0.0.1/4566) 2>/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify transactions, recovery and SQS routing
+        run: dotnet run --project samples/Api.Tests
+
   samples:
     runs-on: ubuntu-latest
     timeout-minutes: 30

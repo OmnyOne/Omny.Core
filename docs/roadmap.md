@@ -2,11 +2,17 @@
 
 The first tenant-customization slice is in the scheduling sample. It uses the same C# API library on ASP.NET Core with PostgreSQL and SharpFlare with D1. The TypeScript library implements the same scope order and supports scoped handlers on exact method and path pairs.
 
+## Current progress
+
+The repository includes shared C# and TypeScript tenant profiles, browser sessions, authorization, scoped routing and sample SPAs. The API sample generates a development OpenAPI document. PostgreSQL outbox delivery and Floci SQS are exercised locally, and the Worker sample runs on SharpFlare with D1. Source integration and private CI access are described in the [integration guide](integration.md).
+
+The GitHub Actions workflow has not yet been verified on GitHub-hosted runners. The PostgreSQL migrations and outbox integration suite passed locally against disposable PostgreSQL 18.3 and Floci 2.7.0 containers. Its parallel jobs cover library checks, database transactions and event routing, and both AppHost/frontend combinations. SharpFlare/D1 CI, live deployments, production sign-in and administrative tenant provisioning remain open.
+
 ## Highest priority
 
 | Area | Implementation | Next decisions |
 | --- | --- | --- |
-| CI and sample tests | GitHub Actions runs library checks and the C#/Blazor and TypeScript/React samples in independent parallel jobs. | Verify hosted runs after publication, add SharpFlare/D1 and transactional API integration jobs, and tune artifact retention and test sharding. |
+| CI and sample tests | GitHub Actions defines independent library, PostgreSQL/Floci event integration, and C#/Blazor and TypeScript/React sample jobs. Hosted runs still need verification. | Verify hosted runs after publication, add SharpFlare/D1 coverage, and tune artifact retention and test sharding. |
 | Tenant directory | Compiled C# plugins supply tenant profiles and domain bindings. An optional store answers missing bindings and profiles independently. PostgreSQL demonstrates fallback. | Decide who can create DB tenants, prove a domain belongs to a customer, assign types, and transfer ownership. Reserve plugin-owned keys at provisioning and account for stale DB rows when a plugin is removed. |
 | Shared browser auth | C# and TypeScript use the same OIDC trust and PostgreSQL session contract. Browser cookies rotate and unsafe requests require an exact same origin and CSRF header. | Add production sign-in, session cleanup and issuer logout. Decide on token revocation propagation and cross-provider compatibility. |
 | SQL conventions | Both languages use lowercase snake_case and plural names for new tables. The migration owns the storage names. | Decide if generated schemas should accept a configurable naming strategy, and how to migrate existing identifiers. |
