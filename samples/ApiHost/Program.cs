@@ -19,13 +19,23 @@ var deploymentTenants = JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?
     ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain.");
 var domains = config.GetSection("Omny:Domains").GetChildren()
     .Where(domain => domain.Value is not null)
-    .Select(domain => KeyValuePair.Create(domain.Key, new Tenant(domain.Value!)))
-    .Concat(deploymentTenants.Select(entry => KeyValuePair.Create(entry.Key, new Tenant(entry.Value.Id))))
+    .Select(domain => KeyValuePair.Create(domain.Key, Profile(domain.Value!)))
+    .Concat(deploymentTenants.Select(entry => KeyValuePair.Create(entry.Key, Profile(entry.Value.Id, entry.Value))))
     .ToArray();
 ITenantDirectory tenants = new DomainTenants(domains.Length > 0 ? domains :
     builder.Environment.IsDevelopment()
-        ? [KeyValuePair.Create("localhost", new Tenant("sample")), KeyValuePair.Create("127.0.0.1", new Tenant("sample"))]
+        ? [KeyValuePair.Create("localhost", Profile("sample")), KeyValuePair.Create("127.0.0.1", Profile("sample"))]
         : []);
+
+Tenant Profile(string id, TenantSettings? deployment = null)
+{
+    var profile = config.GetSection("Omny:TenantProfiles").GetSection(id);
+    return new(id)
+    {
+        Type = profile["Type"] ?? deployment?.Type,
+        Subtype = profile["Subtype"] ?? deployment?.Subtype
+    };
+}
 
 var cloudDatabases = JsonSerializer.Deserialize(config["OMNY_TENANT_DATABASES_JSON"] ?? "{}",
     HostJson.Default.DictionaryStringString) ?? new();
@@ -131,12 +141,13 @@ var endpoints = app.MapOmnyApis(authenticate:
     tenants.AuthenticateTenantOidc(new ConfiguredOidc(config, deploymentTenants.Values, testOidc), testOidc));
 StatusApiOmnyEndpoints.Map(endpoints);
 VisitsApiOmnyEndpoints.Map(endpoints, visits);
+Scheduling.Map(endpoints, tenants, new PostgresSql(new TenantDatabases(databases.Primary)));
 
 app.MapGet("/health/ready", (RequestDelegate)(async context =>
 {
     try
     {
-        if (!await sql.HasMigrationAsync("002_outbox.sql", context.RequestAborted))
+        if (!await sql.HasMigrationAsync("003_scheduling.sql", context.RequestAborted))
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
@@ -153,7 +164,7 @@ app.MapGet("/health/ready", (RequestDelegate)(async context =>
 
 await app.RunAsync();
 
-internal sealed record TenantSettings(string Id, string? Issuer, string? Audience);
+internal sealed record TenantSettings(string Id, string? Issuer, string? Audience, string? Type, string? Subtype);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Dictionary<string, TenantSettings>))]

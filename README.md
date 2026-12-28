@@ -71,3 +71,5 @@ Use the printed localhost URL with `/api/status` and `/api/visits`. POST a plain
 
 - [Platform design, contracts, and open decisions](docs/platform.md)
 - [Pulumi deployment and artifact setup](docs/deployment.md)
+
+See the [platform roadmap](docs/roadmap.md) for tenant customization, planned work, and open decisions.

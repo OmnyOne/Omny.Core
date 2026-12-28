@@ -1,9 +1,12 @@
+using Omny.Core.Tenancy;
+
 namespace Omny.Core.Web;
 
 public sealed record ApiRequest(
     string Host, string Path, string Query, string? Authorization, string Body,
     IReadOnlyDictionary<string, string> RouteValues)
 {
+    public Tenant? Tenant { get; init; }
     public string? UserId { get; init; }
     public string RequestId { get; init; } = "";
     public string EventSourceId { get; init; } = "";

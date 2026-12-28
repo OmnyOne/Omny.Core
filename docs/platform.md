@@ -14,7 +14,7 @@ The TypeScript modules in `src/omny-typescript` provide explicit route and event
 
 `WithCSharpWebApplication` and `WithTypeScriptWebApplication` add HTTP resources. `WithGateway` materializes the SQL, cache, and routing model. Routes accept literal paths, prefix paths ending in `/*`, and one frontend fallback `/**`. Declare `/api` as well as `/api/*` when the prefix's bare path belongs to that API. The deployment manifest carries the same ordered declarations. Keep public paths lowercase while matching differences between YARP, CloudFront, and Cloudflare are investigated.
 
-The `stack-ready` resource's `/_omny/ready` probes frontend and API health. The ASP.NET Core API becomes healthy when it can open the primary database, query the migration ledger, and access the visits table. The sample also checks its Floci SQS queue. With cache options enabled, Aspire waits for Redis and exposes DynamoDB through the same Floci resource. The gateway and server-side hosts receive resource configuration through environment variables. The browser receives relative API paths so the origin remains the gateway or CDN.
+The `stack-ready` resource's `/_omny/ready` probes frontend and API health. The ASP.NET Core API becomes healthy when it can open the primary database, query the migration ledger through the scheduling migration, and access the visits table. The sample also checks its Floci SQS queue. With cache options enabled, Aspire waits for Redis and exposes DynamoDB through the same Floci resource. The gateway and server-side hosts receive resource configuration through environment variables. The browser receives relative API paths so the origin remains the gateway or CDN.
 
 | Setting | Meaning |
 | --- | --- |
@@ -54,6 +54,8 @@ The host registers a domain-to-tenant directory and an optional tenant database 
 Hyperdrive supplies PostgreSQL connection metadata. `WorkerEndpoints.PostgresConnections` can resolve it or a Worker secret for the common tenant database abstraction. A supported PostgreSQL client or bridge is still needed to execute those commands from SharpFlare. The demonstrated Worker executes through its D1 binding.
 
 ## Decisions for later iterations
+
+See the [roadmap and tenant customization pattern](roadmap.md) for the implemented scheduling example, proposed sequence, and open questions.
 
 - **Events.** Extend the durable envelope to TypeScript publishers and consumers. Decide on fan-out across different Lambdas, event versioning, outbox retention, tracing of delivery latency, and a durable recovery process for D1.
 - **Discovery.** Decide if generated modules should be auto-discovered by an AppHost/packaging manifest, and how manifest versioning should work for C# and TypeScript.

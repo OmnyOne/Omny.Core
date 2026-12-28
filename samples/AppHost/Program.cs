@@ -22,6 +22,14 @@ var stack = builder.AddOmnyApp()
             options.Environment["OMNY_SQS_LOCAL_QUEUE_NAME"] = "omny-visits";
         options.Environment["Omny__Domains__localhost"] = "sample";
         options.Environment["Omny__Domains__127.0.0.1"] = "sample-alternate";
+        options.Environment["Omny__Domains__all-year.example.test"] = "all-year";
+        options.Environment["Omny__Domains__generic.example.test"] = "generic";
+        options.Environment["Omny__TenantProfiles__sample__Type"] = "tennis";
+        options.Environment["Omny__TenantProfiles__sample__Subtype"] = "seasonal";
+        options.Environment["Omny__TenantProfiles__sample-alternate__Type"] = "tennis";
+        options.Environment["Omny__TenantProfiles__sample-alternate__Subtype"] = "seasonal";
+        options.Environment["Omny__TenantProfiles__all-year__Type"] = "tennis";
+        options.Environment["Omny__TenantProfiles__all-year__Subtype"] = "all-year";
     })
     .WithTelemetryOptions(telemetry =>
     {

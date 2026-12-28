@@ -66,7 +66,7 @@ public sealed class PostgresSql(TenantDatabases databases) : ITransactionalSql
 
         private void Check(Tenant target)
         {
-            if (target != tenant)
+            if (!string.Equals(target.Id, tenant.Id, StringComparison.Ordinal))
                 throw new InvalidOperationException("The SQL transaction belongs to another tenant.");
         }
     }
