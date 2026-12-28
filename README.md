@@ -69,6 +69,7 @@ Set `OMNY_VIDEO=all` to keep all browser recordings or `OMNY_VIDEO=failure` to k
 ```sh
 cd samples/Worker
 dotnet build
+npm ci
 npx wrangler d1 migrations apply DB --local
 npx wrangler dev
 ```
