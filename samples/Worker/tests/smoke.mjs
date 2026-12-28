@@ -4,10 +4,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const state = await mkdtemp(join(tmpdir(), "omny-worker-"));
 const wrangler = process.platform === "win32" ? "node_modules/.bin/wrangler.cmd" : "node_modules/.bin/wrangler";
 const port = process.env.OMNY_WORKER_TEST_PORT ?? "18897";
+const poisonId = "e3b0c442-98fc-1c14-9afb-4c8996fb9242";
+const tool = fileURLToPath(new URL("../tools/outbox.mjs", import.meta.url));
 let worker;
 try {
     await run(["d1", "migrations", "apply", "DB", "--local", "--persist-to", state]);
@@ -33,7 +36,7 @@ try {
     assert.equal(created.status, 201);
     const visit = await created.json();
     await run(["d1", "execute", "DB", "--local", "--persist-to", state, "--command",
-        "INSERT INTO omny_outbox(id, source_id, body) VALUES ('poison-event', 'test', 'not-json')"]);
+        `INSERT INTO omny_outbox(id, source_id, body) VALUES ('${poisonId}', 'test', 'not-json')`]);
     const schedule = await fetch(origin + "/__scheduled");
     assert.equal(schedule.status, 200);
     const receipt = await fetch(origin + "/api/visits/" + visit.id + "/receipt");
@@ -42,19 +45,51 @@ try {
     for (let attempt = 1; attempt < 5; attempt++)
         assert.equal((await fetch(origin + "/__scheduled")).status, 200);
     const deadLetter = JSON.parse(await capture(["d1", "execute", "DB", "--local", "--persist-to", state,
-        "--command", "SELECT attempts, dead_lettered_at FROM omny_outbox WHERE id = 'poison-event'", "--json"]));
+        "--command", `SELECT attempts, dead_lettered_at FROM omny_outbox WHERE id = '${poisonId}'`, "--json"]));
     const deadLetterRows = records(deadLetter);
     assert.equal(deadLetterRows[0]?.attempts, 5);
     assert.ok(deadLetterRows[0]?.dead_lettered_at);
+
+    await runTool(["replay", poisonId, "--persist-to", state]);
+    const replayed = JSON.parse(await capture(["d1", "execute", "DB", "--local", "--persist-to", state,
+        "--command", `SELECT attempts, dead_lettered_at FROM omny_outbox WHERE id = '${poisonId}'`, "--json"]));
+    assert.equal(records(replayed)[0]?.attempts, 0);
+    assert.equal(records(replayed)[0]?.dead_lettered_at, null);
+    for (let attempt = 0; attempt < 5; attempt++)
+        assert.equal((await fetch(origin + "/__scheduled")).status, 200);
+    const redelivered = JSON.parse(await capture(["d1", "execute", "DB", "--local", "--persist-to", state,
+        "--command", `SELECT attempts, dead_lettered_at FROM omny_outbox WHERE id = '${poisonId}'`, "--json"]));
+    assert.equal(records(redelivered)[0]?.attempts, 5);
+    assert.ok(records(redelivered)[0]?.dead_lettered_at);
+
+    const oldId = "63d7cfd0-9b1f-4ae4-a91b-004fe207bf53";
+    const recentId = "a812fc45-5b06-4c9b-813e-50df3e64061c";
+    await run(["d1", "execute", "DB", "--local", "--persist-to", state, "--command",
+        `INSERT INTO omny_outbox(id, source_id, body, created_at, sent_at) VALUES ('${oldId}', 'test', '{}', datetime('now', '-100 days'), CURRENT_TIMESTAMP); INSERT INTO omny_outbox(id, source_id, body) VALUES ('${recentId}', 'test', '{}')`]);
+    await runTool(["purge", "90", "--persist-to", state]);
+    const retained = JSON.parse(await capture(["d1", "execute", "DB", "--local", "--persist-to", state,
+        "--command", `SELECT id FROM omny_outbox WHERE id IN ('${oldId}', '${recentId}')`, "--json"]));
+    assert.deepEqual(records(retained).map(row => row.id), [recentId]);
     const preview = await fetch(origin + "/api/scheduling/courts/2027-01-15");
     assert.equal((await preview.json()).open, false);
-    console.log("PASS Worker tenant, D1 visits, receipt and scheduling");
+    console.log("PASS Worker tenant, D1 visits, receipt, scheduled recovery, replay, retention and scheduling");
 } finally {
     if (worker && worker.exitCode === null) {
         worker.kill("SIGTERM");
         await Promise.race([new Promise(resolve => worker.once("exit", resolve)), delay(5000)]);
     }
     await rm(state, { recursive: true, force: true });
+}
+
+function runTool(args) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [tool, ...args], {
+            stdio: "inherit",
+            env: { ...process.env, OMNY_WRANGLER_CONFIG: "wrangler.jsonc" }
+        });
+        child.once("error", reject);
+        child.once("exit", code => code === 0 ? resolve() : reject(new Error("D1 outbox tool exited with " + code)));
+    });
 }
 
 function run(args) {
@@ -81,6 +116,6 @@ function capture(args) {
 function records(value) {
     if (Array.isArray(value)) return value.flatMap(records);
     if (!value || typeof value !== "object") return [];
-    if ("attempts" in value) return [value];
+    if ("attempts" in value || "id" in value) return [value];
     return Object.values(value).flatMap(records);
 }

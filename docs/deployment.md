@@ -90,7 +90,16 @@ Set `OMNY_DEPLOY_TARGET=cloudflare`, `OMNY_D1_DATABASE`, `OMNY_PUBLIC_DOMAIN`, a
 
 Make a deployment copy of the Worker's Wrangler configuration beside the sample configuration. Replace the D1 placeholder ID with the `databaseId` stack output, set its database name to `OMNY_D1_DATABASE`, set the Worker name, and set `OMNY_TENANT_DOMAIN` to the public domain. Apply migrations with `wrangler d1 migrations apply DB --remote --config <deployment-config>` and deploy with `wrangler deploy --config <deployment-config>`. Set `OMNY_WORKER_NAME` to that deployed script name and run Pulumi again to add the Worker routes. Keep credentials in provider configuration rather than Wrangler vars.
 
-The Worker configuration schedules D1 outbox recovery every five minutes. Local smoke tests use Wrangler's scheduled-event test route to verify receipt delivery and dead-lettering after five failed attempts. Production replay, retention, and monitoring workflows are still open.
+The Worker configuration schedules D1 outbox recovery every five minutes. Local smoke tests use Wrangler's scheduled-event test route to verify receipt delivery and dead-lettering after five failed attempts, then exercise the operator CLI's replay and retention commands. With the deployed Wrangler config selected in `OMNY_WRANGLER_CONFIG`, inspect rows, replay one dead-lettered UUID, or purge rows older than the chosen age:
+
+```sh
+export OMNY_WRANGLER_CONFIG="$PWD/deploy/.work/wrangler.production.jsonc"
+node samples/Worker/tools/outbox.mjs list --remote
+node samples/Worker/tools/outbox.mjs replay <dead-lettered-event-uuid> --remote
+node samples/Worker/tools/outbox.mjs purge 90 --remote
+```
+
+Replay resets the selected dead-letter row for the next scheduled attempt. Purge removes only rows older than the requested 1–3650 days that are already sent or dead-lettered; pending events are retained. Production monitoring and full-topology verification remain open.
 
 These deployment definitions are intended for preview and iteration. No live cloud deployment has been performed for the sample.
 
