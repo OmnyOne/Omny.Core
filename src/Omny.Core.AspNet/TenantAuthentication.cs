@@ -59,6 +59,8 @@ public static class TenantAuthentication
                 {
                     ValidIssuer = issuer,
                     ValidAudience = oidc.Audience,
+                    IgnoreTrailingSlashWhenValidatingAudience = false,
+                    ClockSkew = TimeSpan.Zero,
                     IssuerSigningKeys = metadata.SigningKeys,
                     RequireSignedTokens = true,
                     ValidateIssuerSigningKey = true,

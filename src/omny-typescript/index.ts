@@ -1,3 +1,5 @@
+export * from "./browser-sessions.ts";
+
 export type Tenant = { id: string; type?: string; subtype?: string };
 
 function scopePart(value: string): string {
@@ -71,6 +73,7 @@ export type ApiHandler = (context: ApiContext) => Response | Promise<Response>;
 export type TenantAuthorization = {
     oidc: Lookup<Oidc>;
     verifyBearer: (token: string, oidc: Oidc) => Promise<boolean | string>;
+    session?: (request: Request, tenant: Tenant) => Promise<string | undefined>;
 };
 
 export function defineApi(method: string, path: string, handle: ApiHandler,
@@ -99,9 +102,11 @@ export function createApi(domains: ReadonlyMap<string, Tenant> | TenantLookup,
         if (!tenant) return new Response("Unknown tenant", { status: 404 });
         let userId: string | undefined;
         if (!route.public) {
-            const bearer = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+            const authorization = request.headers.get("authorization");
+            const bearer = /^Bearer (\S+)$/i.exec(authorization ?? "")?.[1];
             const oidc = bearer ? await auth?.oidc(tenant) : undefined;
-            const verified = auth && bearer && oidc ? await auth.verifyBearer(bearer, oidc) : false;
+            const verified = auth && bearer && oidc ? await auth.verifyBearer(bearer, oidc)
+                : !authorization ? await auth?.session?.(request, tenant) : false;
             if (!verified) {
                 return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer" } });
             }

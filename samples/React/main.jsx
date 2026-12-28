@@ -21,7 +21,7 @@ function App() {
         setBusy(true);
         setError("");
         try {
-            const response = await fetch("/api/visits", { method: "POST", body: name });
+            const response = await fetch("/api/visits", { method: "POST", body: name, headers: { "X-Omny-CSRF": "1" } });
             if (!response.ok) throw new Error("Could not save the visit.");
             setName("");
             await load();

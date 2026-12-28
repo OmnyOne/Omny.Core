@@ -18,6 +18,7 @@ public sealed class WorkerEndpoints(CfRouter router,
                 var input = new ApiRequest(uri.Host, request.Path, uri.Query, request.Headers.Get("Authorization"),
                     "", context.Params)
                 {
+                    Header = name => request.Headers.Get(name),
                     RequestId = requestId ?? Guid.NewGuid().ToString("N")
                 };
                 input = input with { EventSourceId = input.RequestId };

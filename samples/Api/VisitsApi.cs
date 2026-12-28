@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Omny.Core.Events;
@@ -30,26 +31,31 @@ public interface IVisitStatements
 
 public sealed class VisitsApi(ITenantDirectory tenants, ISql database, IVisitStatements statements, IVisitWriter writer)
 {
-    [WebApi(HttpMethod.Get, "/api/visits", false)]
-    public async ValueTask<ApiResponse> List(ApiRequest request, CancellationToken cancellationToken)
+    [WebApi(HttpMethod.Get, "/api/visits", false, Title = "List visits")]
+    public async ValueTask<ApiResponse> List(ApiRequest request,
+        [FromQuery, Description("Maximum number of visits to return.")] int? limit, CancellationToken cancellationToken)
     {
         var tenant = await tenants.FindAsync(request.Host, cancellationToken);
         if (tenant is null)
             return new(404, "Unknown tenant");
+
+        if (limit is < 1 or > 100)
+            return new(400, "Limit must be between 1 and 100.");
 
         var visits = await database.QueryAsync(tenant, statements.List(tenant.Id),
             row => new Visit(row.GetString(0), row.GetString(1)), cancellationToken);
-        return ApiResponse.Json(JsonSerializer.Serialize(visits.ToArray(), VisitJson.Default.VisitArray));
+        return ApiResponse.Json(JsonSerializer.Serialize((limit is { } count ? visits.Take(count) : visits).ToArray(), VisitJson.Default.VisitArray));
     }
 
-    [WebApi(HttpMethod.Post, "/api/visits", false)]
-    public async ValueTask<ApiResponse> Record(ApiRequest request, CancellationToken cancellationToken)
+    [WebApi(HttpMethod.Post, "/api/visits", false, Title = "Sign the visit book", OperationId = "recordVisit")]
+    public async ValueTask<ApiResponse> Record(ApiRequest request,
+        [FromBody, Description("The visitor name, sent as plain text.")] string visitorName, CancellationToken cancellationToken)
     {
         var tenant = await tenants.FindAsync(request.Host, cancellationToken);
         if (tenant is null)
             return new(404, "Unknown tenant");
 
-        var name = request.Body.Trim();
+        var name = visitorName.Trim();
         if (name.Length is < 1 or > 80)
             return new(400, "Enter a name between 1 and 80 characters.");
 
@@ -60,13 +66,16 @@ public sealed class VisitsApi(ITenantDirectory tenants, ISql database, IVisitSta
 
     [WebApi(Route: "/auth/session")]
     public ValueTask<ApiResponse> Session(ApiRequest request, CancellationToken cancellationToken) =>
-        ValueTask.FromResult(ApiResponse.Json(JsonSerializer.Serialize(new SessionInfo(true, request.UserId), VisitJson.Default.SessionInfo)));
+        ValueTask.FromResult(ApiResponse.Json(JsonSerializer.Serialize(new SessionInfo(true, request.UserId), VisitJson.Default.SessionInfo))
+            with { CacheControl = "no-store" });
 
-    [WebApi(HttpMethod.Get, "/api/visits/{id}/receipt", false)]
-    public async ValueTask<ApiResponse> Receipt(ApiRequest request, CancellationToken cancellationToken)
+    [WebApi(HttpMethod.Get, "/api/visits/{id}/receipt", false, Title = "Get a visit receipt",
+        Description = "Returns the receipt once the durable visit handler has processed the event.", OperationId = "getVisitReceipt")]
+    public async ValueTask<ApiResponse> Receipt(ApiRequest request,
+        [FromRoute, Description("The ID returned when the visit was recorded.")] string id, CancellationToken cancellationToken)
     {
         var tenant = await tenants.FindAsync(request.Host, cancellationToken);
-        if (tenant is null || !request.RouteValues.TryGetValue("id", out var id))
+        if (tenant is null)
             return new(404, "Receipt not found");
 
         var result = await database.QueryAsync(tenant, statements.Receipt(tenant.Id, id),

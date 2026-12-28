@@ -19,12 +19,15 @@ public static class OmnyEndpoints
         new AspNetEndpoints(endpoints, authorize, authenticate, authenticateTenant);
 
     private sealed class AspNetEndpoints(IEndpointRouteBuilder endpoints, ApiAuthorization? authorize,
-        ApiAuthentication? authenticate, ApiTenantAuthentication? authenticateTenant) : IHttpEndpoints
+        ApiAuthentication? authenticate, ApiTenantAuthentication? authenticateTenant) : IHttpEndpointMetadata
     {
         public void Map(string pattern, HttpMethod methods, bool requireAuthorization, ApiHandler handler)
+            => Map(pattern, methods, requireAuthorization, handler, metadata: null);
+
+        public void Map(string pattern, HttpMethod methods, bool requireAuthorization, ApiHandler handler, ApiOperation? metadata)
         {
             // The RequestDelegate overload bypasses reflective Minimal API parameter binding.
-            endpoints.MapMethods(pattern, ApiMethods.Names(methods), (RequestDelegate)(async context =>
+            RequestDelegate invoke = async context =>
             {
                 var request = context.Request;
                 var cancellationToken = context.RequestAborted;
@@ -33,6 +36,7 @@ public static class OmnyEndpoints
                 var input = new ApiRequest(request.Host.Host, request.Path.Value ?? "/", request.QueryString.Value ?? "",
                     request.Headers.Authorization.ToString(), "", values)
                 {
+                    Header = name => request.Headers.TryGetValue(name, out var header) ? header.ToString() : null,
                     RequestId = context.TraceIdentifier,
                     EventSourceId = context.Features.Get<OmnyRequestIdentity>()?.EventSourceId ?? context.TraceIdentifier
                 };
@@ -57,7 +61,17 @@ public static class OmnyEndpoints
                     context.Response.Headers.CacheControl = cacheControl;
                 if (response.Status is not (204 or 304) && !HttpMethods.IsHead(request.Method))
                     await context.Response.WriteAsync(response.Body, cancellationToken);
-            }));
+            };
+            // ApiExplorer recognizes MethodInfo metadata on RequestDelegate routes.
+            var endpoint = endpoints.MapMethods(pattern, ApiMethods.Names(methods), invoke).WithMetadata(invoke.Method);
+            if (metadata is not null)
+            {
+                endpoint.WithMetadata(metadata);
+                if (metadata.Title is { } title)
+                    endpoint.WithSummary(title);
+                if (metadata.Description is { } description)
+                    endpoint.WithDescription(description);
+            }
         }
     }
 }

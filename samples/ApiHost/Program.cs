@@ -15,6 +15,8 @@ using Omny.Core.Telemetry;
 
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.Services.AddOmnyTracing("omny-api");
+if (builder.Environment.IsDevelopment())
+    builder.Services.AddOpenApi(options => options.AddOperationTransformer<OmnyOpenApiParameters>());
 var config = builder.Configuration;
 var deploymentTenants = JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?? "{}", HostJson.Default.DictionaryStringTenantSettings)
     ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain.");
@@ -48,7 +50,13 @@ if (!aws)
         localQueue, services.GetRequiredService<ILogger<LocalOutboxPump>>()));
 }
 
+var testOidc = testIssuer is not null;
+var oidc = new ConfiguredOidc(config, deploymentTenants.Values, testOidc);
+var sessions = new BrowserSessionEndpoints(tenants, oidc, new BrowserSessions(new PostgresBrowserSessions(controlSql)),
+    tenants.AuthenticateTenantIdentity(oidc, testOidc), builder.Environment.IsDevelopment());
 var app = builder.Build();
+if (app.Environment.IsDevelopment())
+    app.MapOpenApi("/api/openapi/{documentName}.json");
 app.UseOmnyRequestIdentity(aws);
 if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
 {
@@ -75,6 +83,7 @@ if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
         await next(context);
     });
 }
+sessions.UseCsrfProtection(app);
 app.Use(async (context, next) =>
 {
     var requestFailed = false;
@@ -120,11 +129,10 @@ app.Use(async (context, next) =>
         }
     }
 });
-var testOidc = testIssuer is not null;
 if (testOidc)
     app.MapGet("/auth/test-callback", (RequestDelegate)(context => context.Response.WriteAsync("Test sign-in complete.")));
-var endpoints = app.MapOmnyApis(authenticateTenant:
-    tenants.AuthenticateTenantIdentity(new ConfiguredOidc(config, deploymentTenants.Values, testOidc), testOidc));
+sessions.Map(app);
+var endpoints = app.MapOmnyApis(authenticateTenant: sessions.AuthenticateAsync);
 StatusApiOmnyEndpoints.Map(endpoints);
 VisitsApiOmnyEndpoints.Map(endpoints, visits);
 Scheduling.Map(endpoints, tenants, controlSql);
@@ -139,7 +147,7 @@ app.MapGet("/health/ready", (RequestDelegate)(async context =>
 {
     try
     {
-        if (!await sql.HasMigrationAsync("004_tenants.sql", context.RequestAborted))
+        if (!await sql.HasMigrationAsync("005_auth_sessions.sql", context.RequestAborted))
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;

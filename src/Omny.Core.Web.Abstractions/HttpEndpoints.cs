@@ -8,6 +8,7 @@ public sealed record ApiRequest(
     string Host, string Path, string Query, string? Authorization, string Body,
     IReadOnlyDictionary<string, string> RouteValues)
 {
+    public Func<string, string?> Header { get; init; } = static _ => null;
     public Tenant? Tenant { get; init; }
     public ApiTenantIdentity? Identity { get; init; }
     public string? UserId { get; init; }

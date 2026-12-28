@@ -21,6 +21,9 @@ public class WebApiAttribute : Attribute
     public string Route { get; }
 
     public bool RequireAuthorization { get; }
+    public string? Title { get; set; }
+    public string? Description { get; set; }
+    public string? OperationId { get; set; }
 
     public WebApiAttribute(
         HttpMethod Method = HttpMethod.Get,

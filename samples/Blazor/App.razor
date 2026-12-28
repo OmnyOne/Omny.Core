@@ -50,7 +50,12 @@
         error = null;
         try
         {
-            using var response = await Api.PostAsync("api/visits", new StringContent(name));
+            using var request = new HttpRequestMessage(System.Net.Http.HttpMethod.Post, "api/visits")
+            {
+                Content = new StringContent(name)
+            };
+            request.Headers.Add("X-Omny-CSRF", "1");
+            using var response = await Api.SendAsync(request);
             response.EnsureSuccessStatusCode();
             name = "";
             await Load();

@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
     <ProjectReference Include="../../src/Omny.Core.Telemetry/Omny.Core.Telemetry.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
     <ProjectReference Include="../Api/Omny.Sample.Api.csproj" />
