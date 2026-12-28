@@ -23,8 +23,7 @@ export function readSessionCookie(header: string | null): string | undefined {
 
 /** The configured origin must come from the trusted host or gateway. */
 export function allowsSessionMutation(request: Request, origin: string): boolean {
-    const site = request.headers.get("sec-fetch-site");
-    return (site === null || site === "same-origin") &&
+    return request.headers.get("sec-fetch-site") === "same-origin" &&
         request.headers.get("origin") === origin && request.headers.get("x-omny-csrf") === "1";
 }
 

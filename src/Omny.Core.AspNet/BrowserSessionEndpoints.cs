@@ -116,7 +116,7 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
     private bool IsSameOrigin(HttpRequest request)
     {
         if (request.Headers[BrowserSessions.CsrfHeader] != "1"
-            || request.Headers.TryGetValue("Sec-Fetch-Site", out var site) && site != "same-origin")
+            || request.Headers["Sec-Fetch-Site"] != "same-origin")
             return false;
         var scheme = allowLoopbackHttp && !request.IsHttps
             && Uri.TryCreate("http://" + request.Host, UriKind.Absolute, out var local) && local.IsLoopback ? "http" : "https";

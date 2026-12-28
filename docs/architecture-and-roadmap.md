@@ -359,7 +359,7 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 | Item | Progress |
 | --- | --- |
 | 1. API diagnostics | Added `OMNY002` for same-type route collisions and `OMNY003` for blank or duplicate OpenAPI operation IDs. The existing `OMNY001` covers unsupported handler and parameter types. Full authentication metadata validation and targeted positive/negative diagnostic fixtures remain open. The generator and sample API host build successfully. |
-| 2. Production auth | Existing session rotation, logout, exact-origin, `Sec-Fetch-Site`, and shared C#/TypeScript session work are present. Production OIDC login, revocation, provider integration, and complete parity verification remain open. |
+| 2. Production auth | Session rotation, logout, exact-origin validation, and shared C#/TypeScript session storage are present. Cookie mutations now require `Sec-Fetch-Site: same-origin` in both runtimes, with TypeScript contract and browser coverage added. Production OIDC login, revocation, provider integration, and complete parity verification remain open. |
 | 3. Asset caching | The shared Pages headers now mark all paths `no-store`, then mark `assets/*` and `tenant-ui/*` immutable. Builds emit PWA metadata and fingerprinted tenant UI modules. Fingerprinting all .NET output, stale-tab recovery, and deployment header verification remain open. |
 | 4. Multi-origin deployment | Pulumi currently rejects more than one API origin. Mixed C#/TypeScript cloud deployment and Neon provisioning remain open. |
 | 5. Cloudflare and publishing | The repository has a Worker/D1 smoke path and deployment scaffolding. D1 durable recovery, smoke coverage for the full topology, and package publication remain open. |

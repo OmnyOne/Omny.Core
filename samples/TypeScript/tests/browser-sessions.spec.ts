@@ -32,6 +32,9 @@ test("C# and TypeScript share and rotate a domain-bound browser session", async 
     expect((await request.post(new URL("/api/sample/session/refresh", origin).href, {
         headers: { Cookie: `__Host-omny_session=${first!.value}`, Origin: "http://outside.example", "X-Omny-CSRF": "1" }
     })).status()).toBe(403);
+    expect((await request.post(new URL("/api/sample/session/refresh", origin).href, {
+        headers: { Cookie: `__Host-omny_session=${first!.value}`, Origin: origin.origin, "X-Omny-CSRF": "1" }
+    })).status()).toBe(403);
     expect((await browser("/api/sample/session/refresh", "POST", false)).status).toBe(403);
     expect((await browser("/api/sample/session/refresh", "POST")).status).toBe(204);
     expect((await readCookie())?.value).not.toBe(first!.value);
