@@ -50,7 +50,7 @@ Set encrypted Pulumi config `tenants` to a JSON object keyed by public domain wh
 
 Build one frontend and deploy its entire PWA web root to Pages. Use Node.js 24 or later for the release asset generator. Both builds emit revalidation headers and immutable paths for tenant modules. A Release publish of the Blazor sample runs a validation hook that checks its generated index references existing fingerprinted tenant loader and Blazor bootstrap files and that every published `_framework` asset has a content fingerprint; this check is also run by `dotnet publish` below.
 
-When a new service worker installs, it calls `skipWaiting`, then claims clients. Existing controlled tabs reload once on `controllerchange` and load the new uncached root and fingerprinted shell.
+When a new service worker installs, it calls `skipWaiting`, then claims clients. Existing controlled tabs reload once on `controllerchange` and load the new uncached root and fingerprinted shell. The React Playwright suite checks this update behavior against two successive release responses; deployed Pages and CloudFront cache headers still need live verification.
 
 ```sh
 dotnet publish samples/Blazor -c Release

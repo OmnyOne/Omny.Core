@@ -11,7 +11,7 @@ OMNY_VIDEO=failure npm test
 OMNY_VIDEO=all OMNY_DEMO=1 npm test
 ```
 
-Install the React sample dependencies with `npm ci --prefix samples/React` from the repository root before testing that frontend. The browser suite checks lazy tenant module loading, and the React run also checks offline shell navigation.
+Install the React sample dependencies with `npm ci --prefix samples/React` from the repository root before testing that frontend. The browser suite checks lazy tenant module loading, offline shell navigation, and that an updated service worker reloads an already controlled React tab exactly once into the new root.
 
 The test OIDC fixture runs on loopback in Aspire and serves signed test tokens for Alice and Bob. Its built-in sign-in UI uses synthetic credentials. Playwright checks state, exchanges the authorization code with its PKCE verifier, and presents the access token to a protected API. Set `OMNY_ENABLE_TEST_OIDC=0` to skip those cases. The provider and test callback are for local development.
 

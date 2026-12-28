@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { loadTenantUi, registerPwa } from "../Blazor/wwwroot/tenant-ui.mjs";
+import { loadTenantUi, registerPwa } from "../Blazor/wwwroot/assets/tenant-ui.mjs";
 
 function App() {
     const [visits, setVisits] = useState([]);
