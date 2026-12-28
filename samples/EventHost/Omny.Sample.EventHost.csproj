@@ -6,11 +6,12 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Telemetry/Omny.Core.Telemetry.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Sql.Dapper/Omny.Core.Sql.Dapper.csproj" />
     <ProjectReference Include="../Api/Omny.Sample.Api.csproj" />
-    <PackageReference Include="Amazon.Lambda.RuntimeSupport" Version="2.2.0" />
+    <PackageReference Include="Amazon.Lambda.RuntimeSupport" Version="2.3.3" />
     <PackageReference Include="Amazon.Lambda.Serialization.SystemTextJson" Version="3.0.1" />
   </ItemGroup>
 </Project>

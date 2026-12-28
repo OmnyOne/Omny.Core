@@ -1,3 +1,4 @@
+using Omny.Core.Events.Sql;
 using System.IO.Compression;
 using System.Text.Json;
 using Amazon.Runtime;
@@ -72,6 +73,10 @@ Check(await sessionStore.FindAsync(sessionScope, liveHash, default) == sessionSu
 Check(await sessionStore.CleanupExpiredAsync(1) == 0, "Cleanup did not drain the expired batch.");
 await sessionStore.RemoveAsync(sessionScope, liveHash, default);
 Console.WriteLine("PASS bounded expired session cleanup");
+
+Check((await events.FindPendingSourcesAsync(tenant, [])).Count == 0, "Empty source selection should return no events.");
+Check((await events.FindPendingSourcesAsync(tenant, ["quoted' source"])).Count == 0,
+    "Source selection should treat values as parameters.");
 
 var invocation = Guid.NewGuid().ToString("D");
 var otherInvocation = Guid.NewGuid().ToString("D");

@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />
-    <PackageReference Include="AWSSDK.SQS" Version="4.0.100.11" />
+    <ProjectReference Include="../Omny.Core.Events.Sql/Omny.Core.Events.Sql.csproj" />
+    <PackageReference Include="AWSSDK.SQS" Version="4.1.100.1" />
   </ItemGroup>
 </Project>

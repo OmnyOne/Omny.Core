@@ -1,3 +1,4 @@
+using Omny.Core.Events.Sql;
 using System.Diagnostics;
 using Omny.Core.Telemetry;
 using System.Text.Json;

@@ -1,8 +1,8 @@
+using Omny.Core.Events.Sql;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Amazon.SQS;
 using Amazon.SQS.Model;
-using Omny.Core.Events.Postgres;
 
 namespace Omny.Core.Events.Sqs;
 

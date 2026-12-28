@@ -1,3 +1,4 @@
+using Omny.Core.Events.Sql;
 using Amazon.Runtime;
 using Amazon.SQS;
 using Amazon.SQS.Model;

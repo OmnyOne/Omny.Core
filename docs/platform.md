@@ -65,3 +65,5 @@ See the [roadmap and tenant customization pattern](roadmap.md) for the implement
 - **Compatibility.** Establish an AOT build and execution matrix across Lambda Linux, SharpFlare, and Blazor. Add contract tests for exact and prefix routing, path casing, forwarded tenant identity, body limits, and the production providers.
 
 See the [SQL naming conventions](sql-schema.md) and [shared sessions and generated OpenAPI](auth-and-openapi.md).
+
+The SQL outbox orchestration lives in `Omny.Core.Events.Sql`, with common parameterized statements in `SqlOutboxStatements`. PostgreSQL supplies a transaction-safe claim query using row locks and `SKIP LOCKED`. Recovery looks up source IDs with individual parameters rather than provider-specific array operators. A new database adapter must provide a claim operation with equivalent concurrency and transaction semantics before using the shared dispatcher. SqlKata compiles portable application queries ahead of time for the existing AOT hosts.

@@ -1,3 +1,4 @@
+using Omny.Core.Events.Sql;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
