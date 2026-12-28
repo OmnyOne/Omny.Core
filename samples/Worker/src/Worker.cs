@@ -11,7 +11,7 @@ public sealed class Worker : WorkerEntrypoint
     public override async Task<CfResponse> FetchAsync(CfRequest request, CfEnv env, CfExecutionContext context)
     {
         var domain = env.GetVar("OMNY_TENANT_DOMAIN");
-        var tenants = new DomainTenants([KeyValuePair.Create(domain, new Tenant("sample") { Type = "tennis", Subtype = "seasonal" })]);
+        var tenants = new DomainTenants([KeyValuePair.Create(domain, new Tenant("sample") { Type = "tennis", Subtype = "seasonal", TimeZone = "America/Toronto" })]);
         var database = new D1Sql(_ => env.GetD1("DB"));
         var statements = new VisitStatements(useSqlite: true);
         var visits = new VisitsApi(tenants, database, statements, new D1VisitWriter(database, statements));
@@ -22,6 +22,7 @@ public sealed class Worker : WorkerEntrypoint
         StatusApiOmnyEndpoints.Map(endpoints);
         VisitsApiOmnyEndpoints.Map(endpoints, visits);
         Scheduling.Map(endpoints, tenants, database, useSqlite: true);
+        TenantProfileApiOmnyEndpoints.Map(endpoints, new TenantProfileApi(tenants, TenantFeatures.Frontend()));
         return (await router.RunAsync(request, env, context)).WithHeader("X-Request-ID", requestId);
     }
 }

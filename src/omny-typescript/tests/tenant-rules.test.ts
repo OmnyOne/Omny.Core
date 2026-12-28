@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { createApi, defineApi, TenantResolver, tenantScope, tenantScopes } from "../index.ts";
+import { createApi, defineApi, TenantResolver, tenantScope, tenantScopes, tenantProfileClient, formatResourceTime } from "../index.ts";
 
 const tenant = { id: "club", type: "tennis", subtype: "seasonal" };
 
@@ -29,4 +29,18 @@ test("shared route chooses the most specific applicable handler and keeps author
     assert.equal((await app(new Request("https://unknown.test/courts"))).status, 404);
     assert.throws(() => createApi(domains, [type, type]), /Duplicate tenant scope/);
     assert.throws(() => createApi(domains, [type, { ...subtype, public: false }]), /Conflicting authorization/);
+});
+
+test("a host can resolve a portable timezone profile with an explicit absent value", async () => {
+    const lookup = tenantProfileClient(async domain => domain === "club.test"
+        ? Response.json({ id: "club", timeZone: "America/Toronto", type: "tennis", frontendModule: null })
+        : new Response(null, { status: 404 }));
+    const signal = new AbortController().signal;
+    const profile = await lookup(new URL("https://club.test"), signal);
+    assert.equal(profile?.frontendModule, undefined);
+    const instant = new Date("2027-07-15T02:30:00Z");
+    const options = { day: "numeric" } as const;
+    assert.equal(formatResourceTime(profile!, instant, "en-CA", options), "14");
+    assert.equal(formatResourceTime({ id: "generic" }, instant, "en-CA", options), undefined);
+    assert.equal(await lookup(new URL("https://unknown.test"), signal), undefined);
 });

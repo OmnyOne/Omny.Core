@@ -2,7 +2,10 @@ using System.Text.Json;
 using System.Globalization;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Dotnet;
 using Npgsql;
+using Aspire.Hosting.Yarp;
+using Aspire.Hosting.Yarp.Transforms;
 
 namespace Omny.Core.Aspire;
 
@@ -56,7 +59,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         Action<WebApplicationOptions>? configure = null)
     {
         var options = Configure(configure);
-        var app = builder.AddProject(name, ProjectPath(projectPath), project => project.ExcludeLaunchProfile = true);
+        var app = builder.AddDotnetProject(name, ProjectPath(projectPath), project => project.ExcludeLaunchProfile = true);
         if (builder.ExecutionContext.IsRunMode)
             app.WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development");
         var endpoint = app.WithHttpEndpoint(name: "http", env: "ASPNETCORE_HTTP_PORTS").GetEndpoint("http");
@@ -115,31 +118,35 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         return this;
     }
 
-    public IResourceBuilder<ProjectResource> WithGateway(string gatewayProject, int? port = null, string name = "stack-ready")
+    public EndpointReference GetApplicationEndpoint(string name) =>
+        applications.Single(app => app.Name == name).Endpoint;
+
+    public IResourceBuilder<YarpResource> WithGateway(int? port = null, string name = "stack-ready")
     {
         var routes = OrderedRoutes();
         var sampling = telemetry.TraceSamplingRate.ToString(CultureInfo.InvariantCulture);
         foreach (var app in applications.Where(app => !app.IsFrontend))
             app.ConfigureTracing(sampling);
-        var gateway = builder.AddProject(name, ProjectPath(gatewayProject), options => options.ExcludeLaunchProfile = true)
-            .WithHttpEndpoint(port: port, name: "http", env: "ASPNETCORE_HTTP_PORTS")
-            .WithExternalHttpEndpoints()
-            .WithEnvironment("OMNY_TRACE_SAMPLING_RATE", sampling)
-            .WithOtlpExporterIfEndpointAvailable(OtlpProtocol.HttpProtobuf)
-            .WithHttpHealthCheck("/_omny/ready", statusCode: 204, endpointName: "http");
-        for (var i = 0; i < applications.Count; i++)
-        {
-            var app = applications[i];
-            gateway.WithEnvironment($"Omny__Origins__{i}__Name", app.Name)
-                .WithEnvironment($"Omny__Origins__{i}__Url", app.Endpoint)
-                .WithEnvironment($"Omny__Origins__{i}__HealthPath", app.HealthPath);
+        var readiness = applications.FirstOrDefault(app => !app.IsFrontend) ?? applications[0];
+        var gateway = builder.AddYarp(name).WithExternalHttpEndpoints()
+            .WithConfiguration(proxy =>
+            {
+                var clusters = applications.ToDictionary(app => app.Name, app => proxy.AddCluster(app.Endpoint));
+                proxy.AddRoute("/_omny/ready", clusters[readiness.Name]).WithOrder(-1)
+                    .WithTransformPathSet(readiness.HealthPath);
+                for (var i = 0; i < routes.Length; i++)
+                {
+                    var route = routes[i];
+                    var path = route.Pattern == "/**" ? "/{**remaining}" :
+                        route.Pattern.EndsWith("/*", StringComparison.Ordinal) ? route.Pattern[..^1] + "{**remaining}" : route.Pattern;
+                    proxy.AddRoute(path, clusters[route.Origin]).WithOrder(i).WithTransformUseOriginalHostHeader();
+                }
+            })
+            .WithHttpHealthCheck("/_omny/ready", endpointName: "http");
+        if (port is { } hostPort)
+            gateway.WithHostPort(hostPort);
+        foreach (var app in applications)
             app.AddGatewayWait(gateway);
-        }
-        for (var i = 0; i < routes.Length; i++)
-        {
-            gateway.WithEnvironment($"Omny__Routes__{i}__Origin", routes[i].Origin)
-                .WithEnvironment($"Omny__Routes__{i}__Pattern", routes[i].Pattern);
-        }
         ConfigurePostgres();
         ConfigureLocalServices(gateway);
         if (builder.Configuration["OMNY_ROUTE_MANIFEST"] is { Length: > 0 } manifest)
@@ -195,10 +202,10 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             }
         }
 
-        IResourceBuilder<ProjectResource>? migration = null;
+        IResourceBuilder<DotnetProjectResource>? migration = null;
         if (postgres.MigrationProject is { } project && postgres.ScriptsDirectory is { } scripts)
         {
-            migration = builder.AddProject("db-init", ProjectPath(project), options => options.ExcludeLaunchProfile = true)
+            migration = builder.AddDotnetProject("db-init", ProjectPath(project), options => options.ExcludeLaunchProfile = true)
                 .WithEnvironment("OMNY_DB_NAME", name)
                 .WithEnvironment("OMNY_DB_SCRIPTS", ProjectPath(scripts))
                 .WithEnvironment("OMNY_DATABASE", database);
@@ -215,7 +222,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         }
     }
 
-    private void ConfigureLocalServices(IResourceBuilder<ProjectResource> gateway)
+    private void ConfigureLocalServices(IResourceBuilder<YarpResource> gateway)
     {
         var serverApps = applications.Where(app => !app.IsFrontend).ToArray();
         var enabled = new[] { cache?.PersistentCache, cache?.TemporaryCache };
@@ -250,14 +257,14 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         if (routes.Select(route => route.Pattern).Distinct(StringComparer.OrdinalIgnoreCase).Count() != routes.Length)
             throw new InvalidOperationException("Gateway patterns must be unique.");
         return routes.OrderBy(route => route.Pattern == "/**")
-            .ThenByDescending(route => route.Pattern.Length)
+            .ThenByDescending(route => route.Pattern.TrimEnd('*').Length)
             .ThenBy(route => route.Pattern, StringComparer.Ordinal).ToArray();
     }
 
     private void AddApplication<T>(string name, string[] patterns, WebApplicationOptions options,
         EndpointReference endpoint, IResourceBuilder<T> resource,
         Action<IResourceBuilder<IResourceWithConnectionString>, string> connect,
-        Action<IResourceBuilder<ProjectResource>> waitForMigration)
+        Action<IResourceBuilder<DotnetProjectResource>> waitForMigration)
         where T : class, IResourceWithEnvironment, IResourceWithEndpoints, IResourceWithWaitSupport
     {
         var health = options.HealthPath ?? (options.IsFrontend ? "/" : "/health/ready");
@@ -297,8 +304,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
     }
 
     private sealed record Application(string Name, string[] Patterns, bool IsFrontend, string HealthPath, EndpointReference Endpoint,
-        Action<IResourceBuilder<ProjectResource>> AddGatewayWait, Action<IResourceBuilder<IResourceWithConnectionString>, string> Connect,
-        Action<IResourceBuilder<ProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment,
+        Action<IResourceBuilder<YarpResource>> AddGatewayWait, Action<IResourceBuilder<IResourceWithConnectionString>, string> Connect,
+        Action<IResourceBuilder<DotnetProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment,
         Action<IResourceBuilder<FlociAwsContainerResource>> ConnectAws, Action<string> ConfigureTracing);
 
     private sealed record DeploymentManifest(Route[] Routes, double TraceSamplingRate);

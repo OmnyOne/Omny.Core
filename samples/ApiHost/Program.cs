@@ -8,6 +8,7 @@ using Omny.Core.Events.Postgres;
 using Omny.Core.Events.Sqs;
 using Omny.Core.Sql.Dapper;
 using Omny.Core.Tenancy;
+using Omny.Core.Web;
 using Omny.Sample.Api;
 
 using Omny.Core.Telemetry;
@@ -17,31 +18,16 @@ builder.Services.AddOmnyTracing("omny-api");
 var config = builder.Configuration;
 var deploymentTenants = JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?? "{}", HostJson.Default.DictionaryStringTenantSettings)
     ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain.");
-var domains = config.GetSection("Omny:Domains").GetChildren()
-    .Where(domain => domain.Value is not null)
-    .Select(domain => KeyValuePair.Create(domain.Key, Profile(domain.Value!)))
-    .Concat(deploymentTenants.Select(entry => KeyValuePair.Create(entry.Key, Profile(entry.Value.Id, entry.Value))))
-    .ToArray();
-ITenantDirectory tenants = new DomainTenants(domains.Length > 0 ? domains :
-    builder.Environment.IsDevelopment()
-        ? [KeyValuePair.Create("localhost", Profile("sample")), KeyValuePair.Create("127.0.0.1", Profile("sample"))]
-        : []);
-
-Tenant Profile(string id, TenantSettings? deployment = null)
-{
-    var profile = config.GetSection("Omny:TenantProfiles").GetSection(id);
-    return new(id)
-    {
-        Type = profile["Type"] ?? deployment?.Type,
-        Subtype = profile["Subtype"] ?? deployment?.Subtype
-    };
-}
-
 var cloudDatabases = JsonSerializer.Deserialize(config["OMNY_TENANT_DATABASES_JSON"] ?? "{}",
     HostJson.Default.DictionaryStringString) ?? new();
 var databases = config.GetOmnyDatabases((tenant, _) =>
     ValueTask.FromResult(cloudDatabases.GetValueOrDefault(tenant.Id) ?? config.GetSection("Omny:TenantDatabases")[tenant.Id]));
 var sql = new PostgresSql(databases);
+var controlSql = new PostgresSql(new TenantDatabases(databases.Primary));
+var tenantStore = new PostgresTenantConfiguration(controlSql);
+var testIssuer = builder.Environment.IsDevelopment() ? config["OMNY_TEST_OIDC_ISSUER"] : null;
+var tenants = new TenantDirectory(SampleTenantPlugin.Create(deploymentTenants, builder.Environment.IsDevelopment(), testIssuer), tenantStore);
+var access = new TenantAccess(TenantFeatures.Permissions(), SampleTenantPlugin.Roles(testIssuer), tenantStore, tenantStore);
 IVisitStatements statements = new VisitStatements();
 var events = new PostgresEvents(sql);
 var visits = new VisitsApi(tenants, sql, statements, new PostgresVisitWriter(events, statements));
@@ -134,20 +120,26 @@ app.Use(async (context, next) =>
         }
     }
 });
-var testOidc = builder.Environment.IsDevelopment() && config["OMNY_TEST_OIDC_ISSUER"] is not null;
+var testOidc = testIssuer is not null;
 if (testOidc)
     app.MapGet("/auth/test-callback", (RequestDelegate)(context => context.Response.WriteAsync("Test sign-in complete.")));
-var endpoints = app.MapOmnyApis(authenticate:
-    tenants.AuthenticateTenantOidc(new ConfiguredOidc(config, deploymentTenants.Values, testOidc), testOidc));
+var endpoints = app.MapOmnyApis(authenticateTenant:
+    tenants.AuthenticateTenantIdentity(new ConfiguredOidc(config, deploymentTenants.Values, testOidc), testOidc));
 StatusApiOmnyEndpoints.Map(endpoints);
 VisitsApiOmnyEndpoints.Map(endpoints, visits);
-Scheduling.Map(endpoints, tenants, new PostgresSql(new TenantDatabases(databases.Primary)));
+Scheduling.Map(endpoints, tenants, controlSql);
+TenantProfileApiOmnyEndpoints.Map(endpoints, new TenantProfileApi(tenants, TenantFeatures.Frontend()));
+endpoints.MapTenantPermission(tenants, access, "/api/access/courts", Omny.Core.Web.HttpMethod.Get, "courts.manage", AccessGranted);
+endpoints.MapTenantPermission(tenants, access, "/api/access/season", Omny.Core.Web.HttpMethod.Get, "season.configure", AccessGranted);
+
+static ValueTask<ApiResponse> AccessGranted(ApiRequest request, CancellationToken token) =>
+    ValueTask.FromResult(new ApiResponse(204, "") { CacheControl = "no-store" });
 
 app.MapGet("/health/ready", (RequestDelegate)(async context =>
 {
     try
     {
-        if (!await sql.HasMigrationAsync("003_scheduling.sql", context.RequestAborted))
+        if (!await sql.HasMigrationAsync("004_tenants.sql", context.RequestAborted))
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return;
@@ -164,7 +156,8 @@ app.MapGet("/health/ready", (RequestDelegate)(async context =>
 
 await app.RunAsync();
 
-internal sealed record TenantSettings(string Id, string? Issuer, string? Audience, string? Type, string? Subtype);
+internal sealed record TenantSettings(string Id, string? Issuer, string? Audience, string? Type, string? Subtype,
+    string? TimeZone, string? OwnerIssuer, string? OwnerSubject);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Dictionary<string, TenantSettings>))]
@@ -177,7 +170,7 @@ internal sealed class ConfiguredOidc(IConfiguration configuration, IEnumerable<T
 {
     public ValueTask<TenantOidc?> FindAsync(Tenant tenant, CancellationToken cancellationToken)
     {
-        if (testOidc && (tenant.Id is "sample" or "sample-alternate")
+        if (testOidc && (tenant.Id is "sample" or "sample-alternate" or "all-year")
             && Uri.TryCreate(configuration["OMNY_TEST_OIDC_ISSUER"], UriKind.Absolute, out var local))
             return ValueTask.FromResult<TenantOidc?>(new(local, "omny-api"));
         var section = configuration.GetSection("Omny:Oidc").GetSection(tenant.Id);

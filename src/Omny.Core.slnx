@@ -11,7 +11,6 @@
   <Project Path="Omny.Core.Aspire/Omny.Core.Aspire.csproj" />
   <Project Path="Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />
   <Project Path="Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
-  <Project Path="Omny.Core.Gateway/Omny.Core.Gateway.csproj" />
   <Project Path="Omny.Core.Generators/Omny.Core.Generators.csproj" />
   <Project Path="Omny.Core.Postgres/Omny.Core.Postgres.csproj" />
   <Project Path="Omny.Core.Sql.Abstractions/Omny.Core.Sql.Abstractions.csproj" />

@@ -12,7 +12,7 @@ export OMNY_ROUTE_MANIFEST="$PWD/deploy/.work/routes.json"
 OMNY_EXPORT_ROUTES_ONLY=1 dotnet run --project samples/AppHost
 ```
 
-The manifest contains ordered paths, origin names, and the frontend flag. Keep the optional local TypeScript resource disabled when exporting the sample's single-API topology.
+The manifest contains ordered paths, origin names, and the frontend flag. The C# AppHost exports the sample's single-API production topology when `OMNY_EXPORT_ROUTES_ONLY=1`.
 
 ## Default AWS and Pages target
 
@@ -37,13 +37,19 @@ npm run plan
 npm run deploy
 ```
 
-Set optional encrypted Pulumi config `tenants` to a JSON object keyed by public domain, with an `id` and optionally `issuer` and `audience` per entry. The default maps the public domain to the sample tenant. CloudFront overwrites the tenant header, injects the origin credential, and disables caching for API paths. Configure the public DNS name to point to the `dnsTarget` output.
+Set encrypted Pulumi config `tenants` to a JSON object keyed by public domain when supplying tenant mappings through deployment configuration. Each entry requires `id`, `ownerSubject`, and an `ownerIssuer` or `issuer`. Include `issuer` and `audience` for OIDC and optional `type`, `subtype`, and IANA `timeZone` for features. With no configured mapping the API looks for the domain in the tenant configuration database. CloudFront overwrites the tenant header, injects the API origin credential, and disables caches for both UI and API paths. Configure DNS to point to the `dnsTarget` output.
 
-Publish Blazor static files and deploy them to the Pages project:
+Build one frontend and deploy its entire PWA web root to Pages. Use Node.js 24 or later for the release asset generator. Both builds emit revalidation headers and immutable paths for tenant modules.
 
 ```sh
 dotnet publish samples/Blazor -c Release
 npx wrangler pages deploy samples/Blazor/bin/Release/net10.0/publish/wwwroot --project-name "$OMNY_PAGES_PROJECT" --branch main
+```
+
+```sh
+npm ci --prefix samples/React
+npm run build --prefix samples/React
+npx wrangler pages deploy samples/React/dist --project-name "$OMNY_PAGES_PROJECT" --branch main
 ```
 
 Run the PostgreSQL migration project with `OMNY_DB_NAME=visits`, `OMNY_DB_SCRIPTS` set to the absolute path to `samples/Api/migrations`, and `OMNY_DATABASE` supplied by the release environment. Add `OMNY_POSTGRES_ADMIN` to create the database when needed. Provisioning VPCs, production cache resources, and automatic release migrations are follow-up work.

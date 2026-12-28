@@ -1,0 +1,77 @@
+import { fileURLToPath } from "node:url";
+import { createBuilder, OtlpProtocol } from "./.aspire/modules/aspire.mjs";
+
+const builder = await createBuilder();
+const sampling = Number(process.env.OMNY_TRACE_SAMPLING_RATE ?? "0.1");
+if (!Number.isFinite(sampling) || sampling < 0 || sampling > 1)
+    throw new Error("OMNY_TRACE_SAMPLING_RATE must be between 0 and 1.");
+const runId = process.env.OMNY_TEST_RUN_ID?.replaceAll("-", "");
+if (runId && !/^[a-f0-9]{32}$/i.test(runId)) throw new Error("OMNY_TEST_RUN_ID must be a UUID");
+const databaseName = runId ? `test_visits_${runId}` : "visits";
+const postgres = await builder.addPostgres("postgres").withImageTag("18.3");
+const database = await postgres.addDatabase("omny-db", { databaseName });
+const migrations = await builder.addDotnetProject("db-init", "../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj", { excludeLaunchProfile: true })
+    .withEnvironment("OMNY_DB_NAME", databaseName)
+    .withEnvironment("OMNY_DB_SCRIPTS", fileURLToPath(new URL("../Api/migrations", import.meta.url)))
+    .withEnvironment("OMNY_DATABASE", database)
+    .waitFor(database);
+const floci = await builder.addContainer("floci", "floci/floci").withImageTag("2.7.0")
+    .withHttpEndpoint({ targetPort: 4566 });
+
+const api = await builder.addDotnetProject("api", "../ApiHost/Omny.Sample.ApiHost.csproj", { excludeLaunchProfile: true })
+    .withHttpEndpoint({ env: "ASPNETCORE_HTTP_PORTS" })
+    .withHttpHealthCheck({ path: "/health/ready" })
+    .withEnvironment("OMNY_TRACE_SAMPLING_RATE", String(sampling))
+    .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf })
+    .withEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
+    .withEnvironment("OMNY_DATABASE", database)
+    .withEnvironment("AWS_ENDPOINT_URL", floci.getEndpoint("http"))
+    .withEnvironment("AWS_REGION", "us-east-1")
+    .withEnvironment("OMNY_SQS_LOCAL_QUEUE_NAME", "omny-visits")
+    .waitFor(floci)
+    .waitForCompletion(migrations);
+const typescript = await builder.addExecutable("typescript", "npm", "../TypeScript", ["run", "dev"])
+    .withHttpEndpoint({ env: "PORT" })
+    .withHttpHealthCheck({ path: "/health/ready" })
+    .withEnvironment("OMNY_TRACE_SAMPLING_RATE", String(sampling))
+    .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf })
+    .withEnvironment("OMNY_DATABASE_URL", await database.uriExpression())
+    .withEnvironment("OMNY_TENANT_API", api.getEndpoint("http"))
+    .waitFor(api);
+const ui = process.env.OMNY_FRONTEND === "react"
+    ? await builder.addExecutable("ui", "npm", "../React", ["run", "dev"])
+        .withHttpEndpoint({ env: "PORT" }).withHttpHealthCheck({ path: "/" })
+    : await builder.addDotnetProject("ui", "../Blazor/Omny.Sample.Blazor.csproj", { excludeLaunchProfile: true })
+        .withHttpEndpoint({ env: "ASPNETCORE_HTTP_PORTS" }).withHttpHealthCheck({ path: "/" });
+
+if (process.env.OMNY_ENABLE_TEST_OIDC === "1") {
+    const oidc = await builder.addExecutable("test-oidc", "npm", "../TestOidc", ["run", "dev"])
+        .withHttpEndpoint({ env: "PORT" })
+        .withHttpHealthCheck({ path: "/.well-known/openid-configuration" });
+    const issuer = oidc.getEndpoint("http");
+    await oidc.withEnvironment("OMNY_TEST_OIDC_ISSUER", issuer);
+    await api.withEnvironment("OMNY_TEST_OIDC_ISSUER", issuer).waitFor(oidc);
+    await typescript.withEnvironment("OMNY_TEST_OIDC_ISSUER", issuer);
+}
+
+const gateway = await builder.addYarp("stack-ready").withExternalHttpEndpoints()
+    .withConfiguration(async proxy => {
+        const apiOrigin = await proxy.addClusterFromEndpoint(api.getEndpoint("http"));
+        const nodeOrigin = await proxy.addClusterFromEndpoint(typescript.getEndpoint("http"));
+        const uiOrigin = await proxy.addClusterFromEndpoint(ui.getEndpoint("http"));
+        await proxy.addRoute("/_omny/ready", apiOrigin).withTransformPathSet("/health/ready");
+        for (const [path, destination] of [
+            ["/api/sample/{**remaining}", nodeOrigin],
+            ["/typescript/{**remaining}", nodeOrigin],
+            ["/api/{**remaining}", apiOrigin],
+            ["/auth/{**remaining}", apiOrigin],
+            ["/{**remaining}", uiOrigin]
+        ] as const)
+            await proxy.addRoute(path, destination).withTransformUseOriginalHostHeader({ useOriginal: true });
+    })
+    .withHttpHealthCheck({ path: "/_omny/ready" })
+    .waitFor(api).waitFor(typescript).waitFor(ui);
+if (process.env.OMNY_GATEWAY_PORT)
+    await gateway.withHostPort({ port: Number(process.env.OMNY_GATEWAY_PORT) });
+
+await builder.build().run();

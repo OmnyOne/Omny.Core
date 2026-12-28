@@ -2,11 +2,14 @@ using Omny.Core.Tenancy;
 
 namespace Omny.Core.Web;
 
+public sealed record ApiTenantIdentity(Tenant Tenant, TenantSubject Subject);
+
 public sealed record ApiRequest(
     string Host, string Path, string Query, string? Authorization, string Body,
     IReadOnlyDictionary<string, string> RouteValues)
 {
     public Tenant? Tenant { get; init; }
+    public ApiTenantIdentity? Identity { get; init; }
     public string? UserId { get; init; }
     public string RequestId { get; init; } = "";
     public string EventSourceId { get; init; } = "";
@@ -14,6 +17,8 @@ public sealed record ApiRequest(
 
 public sealed record ApiResponse(int Status, string Body, string ContentType = "text/plain; charset=utf-8")
 {
+    public string? CacheControl { get; init; }
+
     public static ApiResponse Json(string json, int status = 200) => new(status, json, "application/json");
 }
 

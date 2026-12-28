@@ -6,9 +6,10 @@ The visit-book sample has a Blazor WebAssembly frontend and a separate ASP.NET C
 
 ## Run the sample
 
-Use a current .NET 10 SDK or .NET 11, Aspire CLI 13.6 or later, Node.js 24+, and Docker. Make sure the `aspire` on your PATH supports `start`, `wait`, and `stop`.
+Use a current .NET 10 SDK or .NET 11, Aspire CLI 17.0.2 or the latest stable release, Node.js 24+, and Docker. Make sure the `aspire` on your PATH supports `start`, `wait`, and `stop`.
 
 ```sh
+npm ci --prefix samples/TypeScript
 OMNY_GATEWAY_PORT=5080 aspire run --apphost samples/AppHost/Omny.Sample.AppHost.csproj
 ```
 
@@ -34,10 +35,17 @@ var stack = builder.AddOmnyApp()
         options.TemporaryCache = CacheType.Redis;
     });
 
-stack.WithGateway("../../src/Omny.Core.Gateway/Omny.Core.Gateway.csproj");
+stack.WithGateway();
 ```
 
-Set `OMNY_ENABLE_CACHES=1` to add Redis and expose DynamoDB through the same Floci instance. Set `OMNY_ENABLE_TYPESCRIPT=1` to add the Node sample at `/typescript/status`. Its response reports whether Aspire supplied the PostgreSQL URL.
+Set `OMNY_ENABLE_CACHES=1` to add Redis and expose DynamoDB through Floci. The sample routes `/api/*` to ASP.NET Core and `/api/sample/*` to Node through the Aspire YARP resource. Both expose the C# tenant plugin's profile. Set `OMNY_ENABLE_TYPESCRIPT=0` for a C#-only local API. Use `OMNY_FRONTEND=react` after installing the React sample dependencies to select React.
+
+The [TypeScript AppHost](samples/TypeScriptAppHost/apphost.mts) composes the same mixed routes:
+
+```sh
+npm ci --prefix samples/React
+OMNY_FRONTEND=react OMNY_GATEWAY_PORT=5080 aspire run --apphost samples/TypeScriptAppHost/apphost.mts
+```
 
 ## Test
 
@@ -49,7 +57,7 @@ npm ci --prefix samples/TypeScript
 cd tests/e2e
 npm ci
 npx playwright install chromium
-OMNY_ENABLE_TYPESCRIPT=1 npm test
+npm test
 ```
 
 The runner starts an isolated Aspire AppHost, waits for `stack-ready`, discovers the assigned URL, and stops the AppHost on completion. The local OIDC fixture signs in Alice and Bob with authorization code and PKCE. The visit-book sample verifies both the committed visit and its asynchronous outbox receipt.

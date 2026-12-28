@@ -4,6 +4,7 @@ public sealed record Tenant(string Id)
 {
     public string? Type { get; init; }
     public string? Subtype { get; init; }
+    public string? TimeZone { get; init; }
 }
 public sealed record TenantOidc(Uri Issuer, string Audience);
 
@@ -38,7 +39,7 @@ public sealed class DomainTenants : ITenantDirectory
 
     public DomainTenants(IEnumerable<KeyValuePair<string, Tenant>> domains)
     {
-        tenants = domains.ToDictionary(entry => Normalize(entry.Key), entry => entry.Value, StringComparer.OrdinalIgnoreCase);
+        tenants = domains.ToDictionary(entry => TenantDirectory.Normalize(entry.Key), entry => entry.Value, StringComparer.Ordinal);
         var profiles = new Dictionary<string, Tenant>(StringComparer.Ordinal);
         foreach (var tenant in tenants.Values)
         {
@@ -49,7 +50,5 @@ public sealed class DomainTenants : ITenantDirectory
     }
 
     public ValueTask<Tenant?> FindAsync(string domain, CancellationToken cancellationToken) =>
-        ValueTask.FromResult(tenants.GetValueOrDefault(Normalize(domain)));
-
-    private static string Normalize(string domain) => domain.TrimEnd('.');
+        ValueTask.FromResult(tenants.GetValueOrDefault(TenantDirectory.Normalize(domain)));
 }

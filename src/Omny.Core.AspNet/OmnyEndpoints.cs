@@ -8,15 +8,18 @@ namespace Omny.Core.AspNet;
 
 public delegate ValueTask<string?> ApiAuthentication(ApiRequest request, CancellationToken cancellationToken);
 
+public delegate ValueTask<ApiTenantIdentity?> ApiTenantAuthentication(ApiRequest request, CancellationToken cancellationToken);
+
 public delegate ValueTask<bool> ApiAuthorization(ApiRequest request, CancellationToken cancellationToken);
 
 public static class OmnyEndpoints
 {
     public static IHttpEndpoints MapOmnyApis(this IEndpointRouteBuilder endpoints, ApiAuthorization? authorize = null,
-        ApiAuthentication? authenticate = null) => new AspNetEndpoints(endpoints, authorize, authenticate);
+        ApiAuthentication? authenticate = null, ApiTenantAuthentication? authenticateTenant = null) =>
+        new AspNetEndpoints(endpoints, authorize, authenticate, authenticateTenant);
 
     private sealed class AspNetEndpoints(IEndpointRouteBuilder endpoints, ApiAuthorization? authorize,
-        ApiAuthentication? authenticate) : IHttpEndpoints
+        ApiAuthentication? authenticate, ApiTenantAuthentication? authenticateTenant) : IHttpEndpoints
     {
         public void Map(string pattern, HttpMethod methods, bool requireAuthorization, ApiHandler handler)
         {
@@ -35,20 +38,23 @@ public static class OmnyEndpoints
                 };
                 if (requireAuthorization)
                 {
-                    var subject = authenticate is null ? null : await authenticate(input, cancellationToken);
+                    var identity = authenticateTenant is null ? null : await authenticateTenant(input, cancellationToken);
+                    var subject = identity?.Subject.Subject ?? (authenticate is null ? null : await authenticate(input, cancellationToken));
                     if (subject is null && (authorize is null || !await authorize(input, cancellationToken)))
                     {
                         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                         context.Response.Headers.WWWAuthenticate = "Bearer";
                         return;
                     }
-                    input = input with { UserId = subject };
+                    input = input with { UserId = subject, Identity = identity };
                 }
 
                 using var reader = new StreamReader(request.Body, leaveOpen: true);
                 var response = await handler(input with { Body = await reader.ReadToEndAsync(cancellationToken) }, cancellationToken);
                 context.Response.StatusCode = response.Status;
                 context.Response.ContentType = response.ContentType;
+                if (response.CacheControl is { } cacheControl)
+                    context.Response.Headers.CacheControl = cacheControl;
                 if (response.Status is not (204 or 304) && !HttpMethods.IsHead(request.Method))
                     await context.Response.WriteAsync(response.Body, cancellationToken);
             }));

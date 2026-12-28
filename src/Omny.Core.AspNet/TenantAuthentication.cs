@@ -6,6 +6,7 @@ using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Omny.Core.Tenancy;
+using Omny.Core.Web;
 
 namespace Omny.Core.AspNet;
 
@@ -18,6 +19,13 @@ public static class TenantAuthentication
     }
 
     public static ApiAuthentication AuthenticateTenantOidc(this ITenantDirectory tenants, ITenantOidcProvider provider,
+        bool allowLoopbackHttp = false)
+    {
+        var authenticate = tenants.AuthenticateTenantIdentity(provider, allowLoopbackHttp);
+        return async (request, token) => (await authenticate(request, token))?.Subject.Subject;
+    }
+
+    public static ApiTenantAuthentication AuthenticateTenantIdentity(this ITenantDirectory tenants, ITenantOidcProvider provider,
         bool allowLoopbackHttp = false)
     {
         var discovery = new ConcurrentDictionary<Uri, ConfigurationManager<OpenIdConnectConfiguration>>();
@@ -60,7 +68,7 @@ public static class TenantAuthentication
                     manager.RequestRefresh();
 
                 return result.IsValid && result.SecurityToken is JsonWebToken token && token.Subject.Length > 0
-                    ? token.Subject : null;
+                    ? new ApiTenantIdentity(tenant, new TenantSubject(issuer, token.Subject)) : null;
             }
             catch (InvalidOperationException)
             {

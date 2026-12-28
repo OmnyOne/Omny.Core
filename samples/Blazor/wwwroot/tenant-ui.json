@@ -1,0 +1,6 @@
+{
+  "modules": {
+    "tennis": "/tenant-ui-source/tennis.mjs",
+    "seasonal-tennis": "/tenant-ui-source/seasonal-tennis.mjs"
+  }
+}

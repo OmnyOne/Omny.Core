@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const apphost = fileURLToPath(new URL("../../samples/AppHost/Omny.Sample.AppHost.csproj", import.meta.url));
+const apphost = process.env.OMNY_APPHOST ? resolve(process.env.OMNY_APPHOST) : fileURLToPath(new URL("../../samples/AppHost/Omny.Sample.AppHost.csproj", import.meta.url));
 const aspire = process.env.ASPIRE_CLI ?? "aspire";
 const environment = {
     ...process.env,

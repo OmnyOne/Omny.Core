@@ -28,10 +28,11 @@ public sealed class WorkerEndpoints(CfRouter router,
                 if (request.Method != "GET" && request.Method != "HEAD")
                     input = input with { Body = await request.TextAsync() };
                 var response = await handler(input, CancellationToken.None);
-                return (response.Status is 204 or 304
+                var output = (response.Status is 204 or 304
                     ? CfResponse.Empty(response.Status)
                     : CfResponse.Text(response.Body, response.Status, response.ContentType))
                     .WithHeader("X-Request-ID", input.RequestId);
+                return response.CacheControl is { } cacheControl ? output.WithHeader("Cache-Control", cacheControl) : output;
             });
     }
 

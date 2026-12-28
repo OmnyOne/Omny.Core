@@ -43,7 +43,7 @@ function deployAws() {
     const vpcConfig = subnetIds.length ? { subnetIds, securityGroupIds } : undefined;
     const originSecret = config.requireSecret("originSecret");
     const database = config.requireSecret("database");
-    const tenantConfiguration = config.getSecret("tenants") ?? pulumi.secret(JSON.stringify({ [domain]: { id: "sample" } }));
+    const tenantConfiguration = config.getSecret("tenants") ?? pulumi.secret("{}");
 
     const role = new aws.iam.Role("api-role", {
         assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" })
@@ -128,6 +128,7 @@ function deployAws() {
     const apiOrigin = "api";
     const pagesOrigin = "pages";
     const httpsOrigin = { httpPort: 80, httpsPort: 443, originProtocolPolicy: "https-only", originSslProtocols: ["TLSv1.2"] };
+    const cachingDisabled = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
     const cdn = new aws.cloudfront.Distribution("entrypoint", {
         enabled: true,
         aliases: [domain],
@@ -140,14 +141,14 @@ function deployAws() {
         defaultCacheBehavior: {
             targetOriginId: pagesOrigin, viewerProtocolPolicy: "redirect-to-https",
             allowedMethods: ["GET", "HEAD", "OPTIONS"], cachedMethods: ["GET", "HEAD"], compress: true,
-            cachePolicyId: "658327ea-f89d-4fab-a63d-7e88639e58f6"
+            cachePolicyId: cachingDisabled
         },
         orderedCacheBehaviors: apiRoutes.map(route => ({
             pathPattern: route.Pattern,
             targetOriginId: apiOrigin, viewerProtocolPolicy: "redirect-to-https",
             allowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"],
             cachedMethods: ["GET", "HEAD"],
-            cachePolicyId: "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+            cachePolicyId: cachingDisabled,
             originRequestPolicyId: "b689b0a8-53d0-40ab-baf2-68738e2966ac",
             functionAssociations: [{ eventType: "viewer-request", functionArn: viewerHost.arn }]
         })),

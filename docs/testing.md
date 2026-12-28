@@ -1,14 +1,17 @@
 # Sample testing and packaging
 
-Run the browser setup in the [README](../README.md). The sample owns its scenarios under `samples/Blazor/tests` and `samples/TypeScript/tests`. The shared runner in `tests/e2e` selects them by path or Playwright's `--grep`, so you can exercise a single sample using the same Aspire lifecycle.
+Run the browser setup in the [README](../README.md). The sample owns its scenarios under `samples/Blazor/tests`, `samples/React/tests`, and `samples/TypeScript/tests`. The shared runner in `tests/e2e` selects them by path or Playwright's `--grep`, so you can exercise a single sample using the same Aspire lifecycle.
 
 ```sh
 cd tests/e2e
 npm test -- Blazor
-OMNY_ENABLE_TYPESCRIPT=1 npm test -- TypeScript
+npm test -- TypeScript
+OMNY_APPHOST=../../samples/TypeScriptAppHost/apphost.mts OMNY_FRONTEND=react npm test
 OMNY_VIDEO=failure npm test
 OMNY_VIDEO=all OMNY_DEMO=1 npm test
 ```
+
+Install the React sample dependencies with `npm ci --prefix samples/React` from the repository root before testing that frontend. The browser suite checks lazy tenant module loading, and the React run also checks offline shell navigation.
 
 The test OIDC fixture runs on loopback in Aspire and serves signed test tokens for Alice and Bob. Its built-in sign-in UI uses synthetic credentials. Playwright checks state, exchanges the authorization code with its PKCE verifier, and presents the access token to a protected API. Set `OMNY_ENABLE_TEST_OIDC=0` to skip those cases. The provider and test callback are for local development.
 

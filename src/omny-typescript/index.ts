@@ -66,7 +66,7 @@ export async function tenantDatabase(tenant: Tenant, env: Environment, lookup?: 
     return connection;
 }
 
-export type ApiContext = { request: Request; tenant: Tenant; userId?: string };
+export type ApiContext = { request: Request; tenant: PublicTenant; userId?: string };
 export type ApiHandler = (context: ApiContext) => Response | Promise<Response>;
 export type TenantAuthorization = {
     oidc: Lookup<Oidc>;
@@ -78,7 +78,7 @@ export function defineApi(method: string, path: string, handle: ApiHandler,
     return { method, path, handle, public: options.public === true, scope: options.scope ?? tenantScope.default };
 }
 
-export function createApi(domains: ReadonlyMap<string, Tenant>,
+export function createApi(domains: ReadonlyMap<string, Tenant> | TenantLookup,
     api: ReadonlyArray<{ method: string; path: string; handle: ApiHandler; public: boolean; scope?: string }>,
     auth?: TenantAuthorization) {
     const groups = new Map<string, { public: boolean; rules: TenantRule<ApiHandler>[] }>();
@@ -95,7 +95,7 @@ export function createApi(domains: ReadonlyMap<string, Tenant>,
         const url = new URL(request.url);
         const route = routes.get(`${request.method} ${url.pathname}`);
         if (!route) return new Response("Not found", { status: 404 });
-        const tenant = tenantFor(url, domains);
+        const tenant = typeof domains === "function" ? await domains(url, request.signal) : tenantFor(url, domains);
         if (!tenant) return new Response("Unknown tenant", { status: 404 });
         let userId: string | undefined;
         if (!route.public) {
@@ -121,4 +121,39 @@ export function event<T>(name: string) {
             for (const listener of listeners) await listener(message);
         }
     };
+}
+
+export type PublicTenant = Tenant & { timeZone?: string; frontendModule?: string };
+export type TenantLookup = (url: URL, signal: AbortSignal) => PublicTenant | undefined | Promise<PublicTenant | undefined>;
+
+/** Reads a public profile from a trusted backend over a transport supplied by the host. */
+export function tenantProfileClient(request: (domain: string, signal: AbortSignal) => Promise<Response>): TenantLookup {
+    return async (url, signal) => {
+        const response = await request(url.hostname, signal);
+        if (response.status === 404) return undefined;
+        if (!response.ok) throw new Error("Tenant profile lookup failed");
+        const profile = await response.json();
+        if (!profile || typeof profile.id !== "string" || !profile.id)
+            throw new Error("Invalid tenant profile");
+        return {
+            id: profile.id,
+            type: optionalString(profile.type),
+            subtype: optionalString(profile.subtype),
+            timeZone: optionalString(profile.timeZone),
+            frontendModule: optionalString(profile.frontendModule)
+        };
+    };
+}
+
+function optionalString(value: unknown): string | undefined {
+    if (value == null) return undefined;
+    if (typeof value !== "string") throw new Error("Invalid tenant profile field");
+    return value;
+}
+
+/** Formats an instant in the time zone shared by the tenant's resources, when configured. */
+export function formatResourceTime(tenant: PublicTenant, instant: Date, locale: string,
+    options: Omit<Intl.DateTimeFormatOptions, "timeZone">): string | undefined {
+    return tenant.timeZone === undefined ? undefined
+        : new Intl.DateTimeFormat(locale, { ...options, timeZone: tenant.timeZone }).format(instant);
 }
