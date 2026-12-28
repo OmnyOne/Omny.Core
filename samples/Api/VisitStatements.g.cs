@@ -28,8 +28,8 @@ public sealed class VisitStatements(bool useSqlite = false) : IVisitStatements
 
     public SqlStatement InsertReceipt(VisitRecorded visit, string sourceId) =>
         new(useSqlite
-            ? @"INSERT INTO ""visit_receipts"" (""tenant_id"", ""visit_id"", ""source_id"") VALUES (?, ?, ?)"
-            : @"INSERT INTO ""visit_receipts"" (""tenant_id"", ""visit_id"", ""source_id"") VALUES (@p0, @p1, @p2)",
+            ? @"INSERT INTO ""visit_receipts"" (""tenant_id"", ""visit_id"", ""source_id"") VALUES (?, ?, ?) ON CONFLICT (""tenant_id"", ""visit_id"") DO NOTHING"
+            : @"INSERT INTO ""visit_receipts"" (""tenant_id"", ""visit_id"", ""source_id"") VALUES (@p0, @p1, @p2) ON CONFLICT (""tenant_id"", ""visit_id"") DO NOTHING",
             new SqlParameter("@p0", visit.Tenant.Id),
             new SqlParameter("@p1", visit.Id),
             new SqlParameter("@p2", sourceId));

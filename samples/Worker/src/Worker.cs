@@ -25,24 +25,52 @@ public sealed class Worker : WorkerEntrypoint
             TenantProfileEndpoints.Map(endpoints, tenants, TenantFeatures.Frontend());
         });
     }
+
+    public override async Task ScheduledAsync(CfScheduledEvent scheduledEvent, CfEnv env, CfExecutionContext context)
+    {
+        var tenant = new Tenant("sample");
+        var database = new D1Sql(_ => env.GetD1("DB"));
+        var statements = new VisitStatements(useSqlite: true);
+        var handlers = VisitEvents.Register(database, statements);
+        var pending = await database.QueryAsync(tenant,
+            new("SELECT id, body FROM omny_outbox WHERE sent_at IS NULL AND dead_lettered_at IS NULL ORDER BY created_at, id LIMIT 25"),
+            row => new PendingEvent(row.GetString(0), row.GetString(1)), CancellationToken.None);
+
+        foreach (var item in pending)
+        {
+            try
+            {
+                var envelope = DurableEvents.Deserialize(item.Body);
+                if (envelope.TenantId != tenant.Id || envelope.Id.ToString("D") != item.Id)
+                    throw new InvalidOperationException("The D1 outbox event identity does not match its row.");
+                await handlers.DispatchAsync(new(envelope, "d1-recovery:" + scheduledEvent.Cron), CancellationToken.None);
+                await database.ExecuteAsync(tenant,
+                    new("UPDATE omny_outbox SET sent_at = CURRENT_TIMESTAMP, last_attempt_at = CURRENT_TIMESTAMP, last_error = NULL WHERE id = ? AND sent_at IS NULL AND dead_lettered_at IS NULL",
+                        new SqlParameter("id", item.Id)), CancellationToken.None);
+            }
+            catch (Exception error)
+            {
+                await database.ExecuteAsync(tenant,
+                    new("UPDATE omny_outbox SET attempts = attempts + 1, last_attempt_at = CURRENT_TIMESTAMP, last_error = ?, dead_lettered_at = CASE WHEN attempts + 1 >= 5 THEN CURRENT_TIMESTAMP ELSE dead_lettered_at END WHERE id = ? AND sent_at IS NULL AND dead_lettered_at IS NULL",
+                        new SqlParameter("error", error.GetType().Name), new("id", item.Id)), CancellationToken.None);
+            }
+        }
+    }
 }
 
 internal sealed class D1VisitWriter(D1Sql database, IVisitStatements statements) : IVisitWriter
 {
-    public async ValueTask RecordAsync(VisitRecorded visit, string sourceId, CancellationToken cancellationToken)
+    public async ValueTask RecordAsync(VisitRecorded visit, string sourceId, EventUserContext? userContext,
+        CancellationToken cancellationToken)
     {
-        var envelope = VisitEvents.CreateEnvelope(visit, sourceId);
+        var envelope = VisitEvents.CreateEnvelope(visit, sourceId, userContext);
         var eventId = envelope.Id.ToString("D");
         await database.ExecuteBatchAsync(visit.Tenant, [
             statements.Insert(visit),
             new("INSERT INTO omny_outbox(id, source_id, body) VALUES (?, ?, ?)",
                 new SqlParameter("id", eventId), new("source", sourceId), new("body", DurableEvents.Serialize(envelope)))
         ], cancellationToken);
-
-        // D1 runs the sample receipt locally. A separate Worker consumer can drain pending rows after failure.
-        await database.ExecuteBatchAsync(visit.Tenant, [
-            statements.InsertReceipt(visit, envelope.SourceId),
-            new("UPDATE omny_outbox SET sent_at = CURRENT_TIMESTAMP WHERE id = ?", new SqlParameter("id", eventId))
-        ], cancellationToken);
     }
 }
+
+internal sealed record PendingEvent(string Id, string Body);

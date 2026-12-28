@@ -11,7 +11,7 @@ const port = process.env.OMNY_WORKER_TEST_PORT ?? "18897";
 let worker;
 try {
     await run(["d1", "migrations", "apply", "DB", "--local", "--persist-to", state]);
-    worker = spawn(wrangler, ["dev", "--port", port, "--persist-to", state], { stdio: "inherit" });
+    worker = spawn(wrangler, ["dev", "--port", port, "--persist-to", state, "--test-scheduled"], { stdio: "inherit" });
     const origin = "http://localhost:" + port;
     let response;
     for (let attempt = 0; attempt < 60; attempt++) {
@@ -32,9 +32,20 @@ try {
     const created = await fetch(origin + "/api/visits", { method: "POST", body: "Worker test" });
     assert.equal(created.status, 201);
     const visit = await created.json();
+    await run(["d1", "execute", "DB", "--local", "--persist-to", state, "--command",
+        "INSERT INTO omny_outbox(id, source_id, body) VALUES ('poison-event', 'test', 'not-json')"]);
+    const schedule = await fetch(origin + "/__scheduled");
+    assert.equal(schedule.status, 200);
     const receipt = await fetch(origin + "/api/visits/" + visit.id + "/receipt");
     assert.equal(receipt.status, 200);
     assert.equal((await receipt.json()).sourceId, created.headers.get("x-request-id"));
+    for (let attempt = 1; attempt < 5; attempt++)
+        assert.equal((await fetch(origin + "/__scheduled")).status, 200);
+    const deadLetter = JSON.parse(await capture(["d1", "execute", "DB", "--local", "--persist-to", state,
+        "--command", "SELECT attempts, dead_lettered_at FROM omny_outbox WHERE id = 'poison-event'", "--json"]));
+    const deadLetterRows = records(deadLetter);
+    assert.equal(deadLetterRows[0]?.attempts, 5);
+    assert.ok(deadLetterRows[0]?.dead_lettered_at);
     const preview = await fetch(origin + "/api/scheduling/courts/2027-01-15");
     assert.equal((await preview.json()).open, false);
     console.log("PASS Worker tenant, D1 visits, receipt and scheduling");
@@ -52,4 +63,24 @@ function run(args) {
         child.once("error", reject);
         child.once("exit", code => code === 0 ? resolve() : reject(new Error("Wrangler exited with " + code)));
     });
+}
+
+function capture(args) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(wrangler, args, {
+            stdio: ["ignore", "pipe", "inherit"],
+            env: { ...process.env, CI: "1" }
+        });
+        let output = "";
+        child.stdout.setEncoding("utf8").on("data", chunk => { output += chunk; });
+        child.once("error", reject);
+        child.once("exit", code => code === 0 ? resolve(output) : reject(new Error("Wrangler exited with " + code)));
+    });
+}
+
+function records(value) {
+    if (Array.isArray(value)) return value.flatMap(records);
+    if (!value || typeof value !== "object") return [];
+    if ("attempts" in value) return [value];
+    return Object.values(value).flatMap(records);
 }

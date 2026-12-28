@@ -43,6 +43,8 @@ Set encrypted Pulumi config `tenants` to a JSON object keyed by public domain wh
 
 Build one frontend and deploy its entire PWA web root to Pages. Use Node.js 24 or later for the release asset generator. Both builds emit revalidation headers and immutable paths for tenant modules.
 
+When a new service worker installs, it calls `skipWaiting`, then claims clients. Existing controlled tabs reload once on `controllerchange` and load the new uncached root and fingerprinted shell.
+
 ```sh
 dotnet publish samples/Blazor -c Release
 npx wrangler pages deploy samples/Blazor/bin/Release/net10.0/publish/wwwroot --project-name "$OMNY_PAGES_PROJECT" --branch main
@@ -80,6 +82,8 @@ For an existing database, the migration runner uses `OMNY_MIGRATION_DATABASE` wh
 Set `OMNY_DEPLOY_TARGET=cloudflare`, `OMNY_D1_DATABASE`, `OMNY_PUBLIC_DOMAIN`, and `CLOUDFLARE_ZONE_ID`, alongside the Pages and state backend settings. First deploy without `OMNY_WORKER_NAME` to provision Pages and D1. Deploy the published Blazor files as above.
 
 Make a deployment copy of the Worker's Wrangler configuration beside the sample configuration. Replace the D1 placeholder ID with the `databaseId` stack output, set its database name to `OMNY_D1_DATABASE`, set the Worker name, and set `OMNY_TENANT_DOMAIN` to the public domain. Apply migrations with `wrangler d1 migrations apply DB --remote --config <deployment-config>` and deploy with `wrangler deploy --config <deployment-config>`. Set `OMNY_WORKER_NAME` to that deployed script name and run Pulumi again to add the Worker routes. Keep credentials in provider configuration rather than Wrangler vars.
+
+The Worker configuration schedules D1 outbox recovery every five minutes. Local smoke tests use Wrangler's scheduled-event test route to verify receipt delivery and dead-lettering after five failed attempts. Production replay, retention, and monitoring workflows are still open.
 
 These deployment definitions are intended for preview and iteration. No live cloud deployment has been performed for the sample.
 

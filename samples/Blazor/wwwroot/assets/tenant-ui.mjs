@@ -19,6 +19,8 @@ export async function registerPwa() {
     if (!("serviceWorker" in navigator)) return;
     const response = await fetch("/pwa-release.json", { cache: "no-cache" });
     if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return;
+    if (navigator.serviceWorker.controller)
+        navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
     await navigator.serviceWorker.register("/service-worker.js", { updateViaCache: "none" });
 }
 

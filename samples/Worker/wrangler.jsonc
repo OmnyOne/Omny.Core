@@ -2,6 +2,7 @@
   "name": "omny-sample",
   "main": "build/worker/shim.mjs",
   "compatibility_date": "2025-10-01",
+  "triggers": { "crons": ["*/5 * * * *"] },
   "vars": { "OMNY_TENANT_DOMAIN": "localhost" },
   "d1_databases": [
     {

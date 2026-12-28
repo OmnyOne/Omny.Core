@@ -3,7 +3,11 @@ CREATE TABLE omny_outbox (
     source_id text NOT NULL,
     body text NOT NULL,
     created_at text NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    sent_at text
+    sent_at text,
+    last_attempt_at text,
+    attempts integer NOT NULL DEFAULT 0,
+    last_error text,
+    dead_lettered_at text
 );
 
 CREATE TABLE visit_receipts (
