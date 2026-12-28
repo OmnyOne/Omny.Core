@@ -26,14 +26,14 @@ const migrations = await builder.addDotnetProject("db-init", "../../src/Omny.Cor
     .withEnvironment("OMNY_DB_SCRIPTS", fileURLToPath(new URL("../Api/migrations", import.meta.url)))
     .withEnvironment("OMNY_DB_MIGRATIONS", platformDatabase
         ? "001_visits.sql,002_outbox.sql,003_scheduling.sql"
-        : "001_visits.sql,002_outbox.sql,003_scheduling.sql,004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql")
+        : "001_visits.sql,002_outbox.sql,003_scheduling.sql,004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql,007_revoke_auth_sessions.sql")
     .withEnvironment("OMNY_DATABASE", database)
     .waitFor(database);
 const platformMigrations = platformDatabase
     ? await builder.addDotnetProject("platform-db-init", "../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj", { excludeLaunchProfile: true })
         .withEnvironment("OMNY_DB_NAME", platformDatabaseName!)
         .withEnvironment("OMNY_DB_SCRIPTS", fileURLToPath(new URL("../Api/migrations", import.meta.url)))
-        .withEnvironment("OMNY_DB_MIGRATIONS", "004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql")
+        .withEnvironment("OMNY_DB_MIGRATIONS", "004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql,007_revoke_auth_sessions.sql")
         .withEnvironment("OMNY_DATABASE", platformDatabase)
         .waitFor(platformDatabase)
     : undefined;

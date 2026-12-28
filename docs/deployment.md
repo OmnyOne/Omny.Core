@@ -69,13 +69,13 @@ Run the PostgreSQL migration project with `OMNY_DB_NAME=visits`, `OMNY_DB_SCRIPT
 
 The ASP.NET Core host reads domain data and its outbox through `OMNY_DATABASE`. Set `OMNY_PLATFORM_DATABASE` on that host to point tenant definitions, role grants, and browser sessions to an existing shared PostgreSQL database. With the setting omitted, those tables use the domain primary connection.
 
-For a split visit-book installation, give the platform migration run scripts `004_tenants.sql` through `006_session_cleanup.sql`, and give the domain run scripts `001_visits.sql` through `003_scheduling.sql`. Keep the original filenames and contents so migration checksums remain valid. The standard sample runs all six scripts against one database. The TypeScript sample still uses its existing shared database configuration.
+For a split visit-book installation, give the platform migration run scripts `004_tenants.sql` through `007_revoke_auth_sessions.sql`, and give the domain run scripts `001_visits.sql` through `003_scheduling.sql`. Keep the original filenames and contents so migration checksums remain valid. The standard sample runs all seven scripts against one database. The TypeScript sample still uses its existing shared database configuration.
 
 Both runs can use the original scripts directory. Set `OMNY_DB_MIGRATIONS` to a comma separated list of filenames for each run:
 
 | Database | `OMNY_DB_MIGRATIONS` |
 | --- | --- |
-| Platform | `004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql` |
+| Platform | `004_tenants.sql,005_auth_sessions.sql,006_session_cleanup.sql,007_revoke_auth_sessions.sql` |
 | Domain | `001_visits.sql,002_outbox.sql,003_scheduling.sql` |
 
 Omit the variable to apply the entire directory. The runner validates the selection before connecting and applies selected files in filename order.

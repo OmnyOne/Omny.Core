@@ -34,7 +34,7 @@ stack.WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"], ".
         postgres.DbName = "visits";
         postgres.PlatformDbName = builder.Configuration["OMNY_PLATFORM_DB_NAME"];
         postgres.DomainMigrationFiles = ["001_visits.sql", "002_outbox.sql", "003_scheduling.sql"];
-        postgres.PlatformMigrationFiles = ["004_tenants.sql", "005_auth_sessions.sql", "006_session_cleanup.sql"];
+        postgres.PlatformMigrationFiles = ["004_tenants.sql", "005_auth_sessions.sql", "006_session_cleanup.sql", "007_revoke_auth_sessions.sql"];
         postgres.TestDbNameApproach = TestDbNameApproach.Test_Prefix_Then_Per_Run_Guid;
         postgres.MigrationProject = "../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj";
         postgres.ScriptsDirectory = "../Api/migrations";

@@ -8,7 +8,7 @@ var builder = WebApplication.CreateSlimBuilder(args);
 builder.AddOmnyAspNetCore(omny =>
 {
     omny.RequiredMigration = "003_scheduling.sql";
-    omny.RequiredPlatformMigration = "006_session_cleanup.sql";
+    omny.RequiredPlatformMigration = "007_revoke_auth_sessions.sql";
     omny.ReadinessSql = "SELECT 1 FROM visits WHERE 1 = 0";
 });
 builder.AddSample();

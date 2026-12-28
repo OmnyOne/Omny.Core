@@ -32,6 +32,16 @@ public sealed class PostgresBrowserSessions(ISql sql) : IBrowserSessionStore
     public async ValueTask RemoveAsync(SessionScope scope, string hash, CancellationToken token) =>
         await sql.ExecuteAsync(Configuration, Statement("SELECT omny_remove_auth_session(@hash, @tenant, @domain)", scope, hash), token);
 
+    public async ValueTask<long> RevokeAsync(SessionScope scope, TenantSubject subject, CancellationToken token)
+    {
+        var revoked = await sql.QueryAsync(Configuration,
+            new("SELECT omny_revoke_auth_sessions(@tenant, @domain, @issuer, @subject)",
+                new("tenant", scope.TenantId), new("domain", scope.Domain),
+                new("issuer", subject.Issuer), new("subject", subject.Subject)),
+            row => row.GetInt64(0), token);
+        return revoked.Single();
+    }
+
     /// <summary>Removes one bounded batch of expired sessions from the shared configuration database.</summary>
     public async ValueTask<long> CleanupExpiredAsync(int limit, CancellationToken token = default)
     {

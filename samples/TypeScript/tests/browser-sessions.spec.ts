@@ -1,7 +1,7 @@
 import { test, expect } from "../../../tests/e2e/fixtures.ts";
 import { signIn } from "../../../tests/e2e/oidc.ts";
 
-test("C# and TypeScript share and rotate a domain-bound browser session", async ({ page, context, request, baseURL }) => {
+test("C# and TypeScript share, rotate, and revoke domain-bound browser sessions", async ({ page, context, request, baseURL }) => {
     const issuer = process.env.OMNY_OIDC_URL;
     test.skip(!issuer || process.env.OMNY_ENABLE_TYPESCRIPT === "0", "Both hosts and test OIDC are required.");
     const bearer = await signIn(page, request, "alice", baseURL!, issuer!);
@@ -54,8 +54,52 @@ test("C# and TypeScript share and rotate a domain-bound browser session", async 
     expect((await browser("/auth/session", "POST", true, bearer)).status).toBe(204);
     const shared = (await readCookie())!.value;
     const rotate = (path: string) => request.post(new URL(path, origin).href, {
-        headers: { Origin: origin.origin, "X-Omny-CSRF": "1", Cookie: `__Host-omny_session=${shared}` }
+        headers: {
+            Origin: origin.origin, "Sec-Fetch-Site": "same-origin",
+            "X-Omny-CSRF": "1", Cookie: `__Host-omny_session=${shared}`
+        }
     });
     const rotations = await Promise.all([rotate("/auth/session/refresh"), rotate("/api/sample/session/refresh")]);
     expect(rotations.map(result => result.status()).sort()).toEqual([204, 401]);
+
+    const createStoredSession = async (path: string) => {
+        await request.clearCookies();
+        const response = await request.post(new URL(path, origin).href, {
+            headers: {
+                Authorization: `Bearer ${bearer}`, Origin: origin.origin,
+                "Sec-Fetch-Site": "same-origin", "X-Omny-CSRF": "1"
+            }
+        });
+        expect(response.status()).toBe(204);
+        return /__Host-omny_session=([A-Za-z0-9_-]{43})/.exec(response.headers()["set-cookie"] ?? "")?.[1];
+    };
+    const csharpSession = await createStoredSession("/auth/session");
+    const typescriptSession = await createStoredSession("/api/sample/session");
+    expect(csharpSession).toBeTruthy();
+    expect(typescriptSession).toBeTruthy();
+    await request.clearCookies();
+    expect((await replay("/auth/session", csharpSession!)).status()).toBe(200);
+    expect((await replay("/api/sample/session", typescriptSession!)).status()).toBe(200);
+    const revokeAll = await request.delete(new URL("/auth/sessions", origin).href, {
+        headers: {
+            Cookie: `__Host-omny_session=${csharpSession}`, Origin: origin.origin,
+            "Sec-Fetch-Site": "same-origin", "X-Omny-CSRF": "1"
+        }
+    });
+    expect(revokeAll.status()).toBe(204);
+    expect((await replay("/auth/session", csharpSession!)).status()).toBe(401);
+    expect((await replay("/api/sample/session", typescriptSession!)).status()).toBe(401);
+
+    const csharpSecond = await createStoredSession("/auth/session");
+    const typescriptSecond = await createStoredSession("/api/sample/session");
+    await request.clearCookies();
+    const revokeFromTypescript = await request.delete(new URL("/api/sample/sessions", origin).href, {
+        headers: {
+            Cookie: `__Host-omny_session=${typescriptSecond}`, Origin: origin.origin,
+            "Sec-Fetch-Site": "same-origin", "X-Omny-CSRF": "1"
+        }
+    });
+    expect(revokeFromTypescript.status()).toBe(204);
+    expect((await replay("/auth/session", csharpSecond!)).status()).toBe(401);
+    expect((await replay("/api/sample/session", typescriptSecond!)).status()).toBe(401);
 });

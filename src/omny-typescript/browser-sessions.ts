@@ -5,6 +5,7 @@ export type BrowserSessionStore = {
     find(scope: SessionScope, hash: string): Promise<SessionSubject | undefined>;
     rotate(scope: SessionScope, hash: string, nextHash: string): Promise<boolean>;
     remove(scope: SessionScope, hash: string): Promise<void>;
+    revoke(scope: SessionScope, subject: SessionSubject): Promise<number>;
 };
 
 export const sessionCookieName = "__Host-omny_session";
@@ -53,6 +54,10 @@ export class BrowserSessions {
 
     async remove(scope: SessionScope, token: string): Promise<void> {
         await this.store.remove(scope, await hash(token));
+    }
+
+    async revoke(scope: SessionScope, subject: SessionSubject): Promise<number> {
+        return this.store.revoke(scope, subject);
     }
 }
 

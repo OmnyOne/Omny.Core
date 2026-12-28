@@ -19,6 +19,11 @@ export function postgresSessions(connectionString: string): BrowserSessionStore 
         },
         async remove({ tenantId, domain }, hash) {
             await pool.query("SELECT omny_remove_auth_session($1, $2, $3)", [hash, tenantId, domain]);
+        },
+        async revoke({ tenantId, domain }, { issuer, subject }) {
+            const { rows } = await pool.query(
+                "SELECT omny_revoke_auth_sessions($1, $2, $3, $4) AS revoked", [tenantId, domain, issuer, subject]);
+            return Number(rows[0]?.revoked ?? 0);
         }
     };
 }

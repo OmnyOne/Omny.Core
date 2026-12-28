@@ -24,6 +24,7 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
         routes.MapPost(path, (RequestDelegate)Create);
         routes.MapPost(path + "/refresh", (RequestDelegate)Refresh);
         routes.MapDelete(path, (RequestDelegate)Remove);
+        routes.MapDelete(path + "s", (RequestDelegate)Revoke);
     }
 
     public IApplicationBuilder UseCsrfProtection(IApplicationBuilder app) =>
@@ -92,6 +93,24 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
         if (BrowserSessions.ReadCookie(request.Headers.Cookie) is { } cookie
             && await tenants.FindAsync(request.Host.Host, token) is { } tenant)
             await sessions.RemoveAsync(Scope(tenant, request.Host.Host), cookie, token);
+        context.Response.Cookies.Delete(BrowserSessions.CookieName, CookieOptions());
+        context.Response.StatusCode = 204;
+    }
+
+    private async Task Revoke(HttpContext context)
+    {
+        if (!Prepare(context))
+            return;
+        var request = context.Request;
+        var token = context.RequestAborted;
+        if (BrowserSessions.ReadCookie(request.Headers.Cookie) is not { } cookie
+            || await tenants.FindAsync(request.Host.Host, token) is not { } tenant
+            || await AuthenticateCookieAsync(tenant, Scope(tenant, request.Host.Host), cookie, token) is not { } identity)
+        {
+            context.Response.StatusCode = 401;
+            return;
+        }
+        await sessions.RevokeAsync(Scope(tenant, request.Host.Host), identity.Subject, token);
         context.Response.Cookies.Delete(BrowserSessions.CookieName, CookieOptions());
         context.Response.StatusCode = 204;
     }

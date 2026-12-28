@@ -11,6 +11,7 @@ public interface IBrowserSessionStore
     ValueTask<TenantSubject?> FindAsync(SessionScope scope, string hash, CancellationToken cancellationToken);
     ValueTask<bool> RotateAsync(SessionScope scope, string hash, string nextHash, CancellationToken cancellationToken);
     ValueTask RemoveAsync(SessionScope scope, string hash, CancellationToken cancellationToken);
+    ValueTask<long> RevokeAsync(SessionScope scope, TenantSubject subject, CancellationToken cancellationToken);
 }
 
 public sealed class BrowserSessions(IBrowserSessionStore store)
@@ -37,6 +38,9 @@ public sealed class BrowserSessions(IBrowserSessionStore store)
 
     public ValueTask RemoveAsync(SessionScope scope, string value, CancellationToken token) =>
         store.RemoveAsync(scope, Hash(value), token);
+
+    public ValueTask<long> RevokeAsync(SessionScope scope, TenantSubject subject, CancellationToken token) =>
+        store.RevokeAsync(scope, subject, token);
 
     public static string? ReadCookie(string? cookies)
     {

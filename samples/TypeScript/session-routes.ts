@@ -50,6 +50,16 @@ export function sessionRoutes(sessions: BrowserSessions, auth: TenantAuthorizati
             const token = cookie(request);
             if (token) await sessions.remove(scope(context), token);
             return response(204, null);
+        }, { public: true }),
+        defineApi("DELETE", path + "s", async context => {
+            const { request, tenant } = context;
+            if (!allowed(request)) return response(403);
+            const token = cookie(request);
+            const record = token ? await sessions.find(scope(context), token) : undefined;
+            const configuration = await auth.oidc(tenant);
+            if (!record || !configuration || record.issuer !== configuration.issuer) return response(401);
+            await sessions.revoke(scope(context), record);
+            return response(204, null);
         }, { public: true })
     ];
 }
