@@ -15,6 +15,8 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
         "OMNY002", "Conflicting Omny routes", "Route '{0}' overlaps another handler for the same HTTP method", "Omny", DiagnosticSeverity.Error, true);
     private static readonly DiagnosticDescriptor InvalidOpenApiMetadata = new(
         "OMNY003", "Invalid Omny OpenAPI metadata", "{0}", "Omny", DiagnosticSeverity.Error, true);
+    private static readonly DiagnosticDescriptor UnsupportedAuthorizationMetadata = new(
+        "OMNY004", "Unsupported Omny authorization metadata", "{0} is not supported on Omny endpoints; use WebApiAttribute.RequireAuthorization", "Omny", DiagnosticSeverity.Error, true);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -139,27 +141,43 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
     {
         var routes = new List<(IMethodSymbol Method, string Route, int Verb, string Key)>();
         var operationIds = new Dictionary<string, IMethodSymbol>(StringComparer.OrdinalIgnoreCase);
+        var checkedMethods = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         foreach (var (method, attributes) in entries)
-        foreach (var attribute in attributes)
         {
-            var arguments = attribute.ConstructorArguments;
-            if (arguments.Length < 2 || arguments[1].Value is not string route)
-                continue;
-            var verb = Convert.ToInt32(arguments[0].Value);
-            routes.Add((method, route, verb, CanonicalRoute(route)));
-
-            foreach (var key in new[] { "Title", "Description", "OperationId" })
+            if (checkedMethods.Add(method))
             {
-                var value = Named(attribute, key)?.Value as string;
-                if (value is not null && string.IsNullOrWhiteSpace(value))
-                    output.ReportDiagnostic(Diagnostic.Create(InvalidOpenApiMetadata, method.Locations[0],
-                        $"OpenAPI {key} must be omitted or contain non-whitespace text."));
-                if (key == "OperationId" && value is { } operationId && !string.IsNullOrWhiteSpace(operationId)
-                    && operationIds.TryGetValue(operationId, out var previous))
-                    output.ReportDiagnostic(Diagnostic.Create(InvalidOpenApiMetadata, method.Locations[0],
-                        $"OpenAPI operation ID '{operationId}' is already used by '{previous.Name}'."));
-                else if (key == "OperationId" && value is { } uniqueId && !string.IsNullOrWhiteSpace(uniqueId))
-                    operationIds[uniqueId] = method;
+                foreach (var authAttribute in method.GetAttributes())
+                {
+                    var authName = authAttribute.AttributeClass?.ToDisplayString();
+                    if (authName is "Microsoft.AspNetCore.Authorization.AuthorizeAttribute"
+                        or "Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute")
+                        output.ReportDiagnostic(Diagnostic.Create(UnsupportedAuthorizationMetadata,
+                            authAttribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? method.Locations[0],
+                            authAttribute.AttributeClass!.Name));
+                }
+            }
+
+            foreach (var attribute in attributes)
+            {
+                var arguments = attribute.ConstructorArguments;
+                if (arguments.Length < 2 || arguments[1].Value is not string route)
+                    continue;
+                var verb = Convert.ToInt32(arguments[0].Value);
+                routes.Add((method, route, verb, CanonicalRoute(route)));
+
+                foreach (var key in new[] { "Title", "Description", "OperationId" })
+                {
+                    var value = Named(attribute, key)?.Value as string;
+                    if (value is not null && string.IsNullOrWhiteSpace(value))
+                        output.ReportDiagnostic(Diagnostic.Create(InvalidOpenApiMetadata, method.Locations[0],
+                            $"OpenAPI {key} must be omitted or contain non-whitespace text."));
+                    if (key == "OperationId" && value is { } operationId && !string.IsNullOrWhiteSpace(operationId)
+                        && operationIds.TryGetValue(operationId, out var previous))
+                        output.ReportDiagnostic(Diagnostic.Create(InvalidOpenApiMetadata, method.Locations[0],
+                            $"OpenAPI operation ID '{operationId}' is already used by '{previous.Name}'."));
+                    else if (key == "OperationId" && value is { } uniqueId && !string.IsNullOrWhiteSpace(uniqueId))
+                        operationIds[uniqueId] = method;
+                }
             }
         }
 
