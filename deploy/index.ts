@@ -3,6 +3,7 @@ import * as aws from "@pulumi/aws";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 import { addEventDelivery, lambdaLogGroup } from "./events.js";
+import { lambdaAlarms } from "./monitoring.js";
 import { NeonDatabase } from "./neon.js";
 import { apiOriginId, apiOriginsForRoutes, parseApiOriginEndpoints } from "./origins.js";
 
@@ -32,6 +33,7 @@ export const dnsTarget = cloud.target;
 export const pagesProject = pages.name;
 export const neonProjectId = "neonProjectId" in cloud ? cloud.neonProjectId : undefined;
 export const neonBranchId = "neonBranchId" in cloud ? cloud.neonBranchId : undefined;
+export const alarmNames = "alarmNames" in cloud ? cloud.alarmNames : [];
 
 function deployAws() {
     const domain = required("OMNY_PUBLIC_DOMAIN");
@@ -45,6 +47,10 @@ function deployAws() {
     }
     const vpcConfig = subnetIds.length ? { subnetIds, securityGroupIds } : undefined;
     const originSecret = config.requireSecret("originSecret");
+    const alarmTopicArn = config.get("alarmTopicArn");
+    if (alarmTopicArn && !/^arn:[^:]+:sns:[^:]+:\d{12}:.+$/.test(alarmTopicArn))
+        throw new Error("alarmTopicArn must be an SNS topic ARN in an AWS region.");
+    const alarmActions = alarmTopicArn ? [alarmTopicArn] : [];
     let database = config.getSecret("database");
     let neonDatabase: NeonDatabase | undefined;
     if (!database) {
@@ -80,7 +86,7 @@ function deployAws() {
     const tracePolicy = new aws.iam.RolePolicyAttachment("api-tracing", {
         role: role.name, policyArn: "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
     });
-    const outbox = addEventDelivery(role, database, vpcConfig, config.getSecret("tenantDatabases") ?? "{}", telemetry);
+    const outbox = addEventDelivery(role, database, vpcConfig, config.getSecret("tenantDatabases") ?? "{}", telemetry, alarmActions);
     const apiLogs = lambdaLogGroup("api");
     outbox.subscribeRecovery("api", apiLogs);
     const lambda = new aws.lambda.Function("api", {
@@ -107,6 +113,7 @@ function deployAws() {
             OMNY_TENANTS_JSON: tenantConfiguration
         } }
     }, { dependsOn: [executionPolicy, outbox.apiSend, tracePolicy] });
+    const alarms = [...lambdaAlarms("api", lambda.name, alarmActions), ...outbox.alarms];
 
     const api = new aws.apigatewayv2.Api("api-http", { protocolType: "HTTP" });
     const integration = new aws.apigatewayv2.Integration("api-integration", {
@@ -172,6 +179,7 @@ function deployAws() {
     });
     return {
         entrypoint: `https://${domain}`, target: cdn.domainName, databaseId: undefined,
+        alarmNames: alarms.map(alarm => alarm.name),
         ...(neonDatabase ? { neonProjectId: neonDatabase.projectId, neonBranchId: neonDatabase.branchId } : {})
     };
 }

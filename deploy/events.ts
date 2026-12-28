@@ -1,5 +1,6 @@
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
+import { lambdaAlarms, queueAlarms } from "./monitoring.js";
 
 type Handler = { events: string[]; zip?: string };
 
@@ -12,13 +13,15 @@ export function lambdaLogGroup(name: string) {
 
 export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<string>,
     vpcConfig: aws.types.input.lambda.FunctionVpcConfig | undefined, overrides: pulumi.Input<string>,
-    telemetry: { layers: pulumi.Input<string>[]; variables: Record<string, string> }) {
+    telemetry: { layers: pulumi.Input<string>[]; variables: Record<string, string> },
+    alarmActions: pulumi.Input<string>[] = []) {
     const artifact = process.env.OMNY_EVENT_LAMBDA_ZIP;
     if (!artifact) throw new Error("Set OMNY_EVENT_LAMBDA_ZIP to the native event handler archive.");
     const configured: Record<string, Handler> = JSON.parse(process.env.OMNY_EVENT_HANDLERS ?? "{}");
     const handlers: Record<string, Handler> = { ...configured, default: configured.default ?? { events: [] } };
     const destinations = new Map<string, string>();
     const queues = new Map<string, aws.sqs.Queue>();
+    const deadQueues = new Map<string, aws.sqs.Queue>();
     for (const [name, handler] of Object.entries(handlers)) {
         if (!/^[a-z][a-z0-9-]{0,39}$/.test(name) || name === "recovery" || !Array.isArray(handler.events))
             throw new Error(`Invalid event handler configuration: ${name}`);
@@ -28,6 +31,7 @@ export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<s
             destinations.set(event, name);
         }
         const dead = new aws.sqs.Queue(`events-${name}-dead`, { messageRetentionSeconds: 1_209_600 });
+        deadQueues.set(name, dead);
         queues.set(name, new aws.sqs.Queue(`events-${name}`, {
             visibilityTimeoutSeconds: 180,
             redrivePolicy: dead.arn.apply(arn => JSON.stringify({ deadLetterTargetArn: arn, maxReceiveCount: 5 }))
@@ -51,6 +55,7 @@ export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<s
         });
     }
 
+    const alarms: aws.cloudwatch.MetricAlarm[] = [];
     function createFunction(name: string, zip: string, logs: aws.cloudwatch.LogGroup, consume?: aws.sqs.Queue) {
         const role = new aws.iam.Role(`event-${name}-role`, {
             assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" })
@@ -71,7 +76,7 @@ export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<s
                 Resource: consume.arn
             }] })
         }) : undefined;
-        return new aws.lambda.Function(`event-${name}`, {
+        const fn = new aws.lambda.Function(`event-${name}`, {
             runtime: "provided.al2023", handler: "bootstrap", architectures: ["arm64"],
             code: new pulumi.asset.FileArchive(zip), role: role.arn, vpcConfig, timeout: 30, memorySize: 256,
             layers: telemetry.layers,
@@ -80,6 +85,9 @@ export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<s
             environment: { variables: { ...variables, ...telemetry.variables,
                 OTEL_SERVICE_NAME: `omny-event-${name}`, OMNY_EVENT_CONSUMER: name } }
         }, { dependsOn: receive ? [execution, send, receive, xray] : [execution, send, xray] });
+        alarms.push(...lambdaAlarms(`event-${name}`, fn.name, alarmActions, 30_000));
+        if (consume) alarms.push(...queueAlarms(`events-${name}`, consume, deadQueues.get(name)!, alarmActions));
+        return fn;
     }
 
     const recovery = createFunction("recovery", artifact, lambdaLogGroup("event-recovery"));
@@ -128,5 +136,5 @@ export function addEventDelivery(apiRole: aws.iam.Role, database: pulumi.Input<s
         target: { arn: recovery.arn, roleArn: scheduler.arn, input: JSON.stringify({ recover: true }) }
     }, { dependsOn: invoke });
 
-    return { variables, apiSend: sendPolicy("api-outbox-send", apiRole), subscribeRecovery };
+    return { variables, apiSend: sendPolicy("api-outbox-send", apiRole), subscribeRecovery, alarms };
 }

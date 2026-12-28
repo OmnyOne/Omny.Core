@@ -21,7 +21,7 @@ The sample API integration test checks transaction rollback, delivery retry, sen
 
 GitHub Actions defines parallel jobs for library checks, PostgreSQL and Floci event integration, and both AppHost/frontend combinations. A local Aspire 17 run with React, C#, and TypeScript services passed 15 browser tests; the optional demo capture was skipped. Hosted execution remains to be verified. See the [workflow](../.github/workflows/tests.yml) and [source integration guide](integration.md). The SharpFlare job applies D1 migrations and exercises the Worker locally with Wrangler, including scheduled recovery, dead-letter replay, and retention tooling.
 
-The deployment suite typechecks Pulumi configuration and tests route-origin validation plus the Neon dynamic resource's project/branch lifecycle against a mock Neon API. It does not verify a Neon account or create cloud resources.
+The deployment suite typechecks Pulumi configuration and tests route-origin validation plus the Neon dynamic resource's project/branch lifecycle against a mock Neon API. It does not verify a Neon account or create cloud resources. CloudWatch alarm definitions are typechecked but require a deployed AWS stack to confirm emitted metrics, thresholds, and SNS delivery.
 
 ## Build distributable artifacts locally
 
