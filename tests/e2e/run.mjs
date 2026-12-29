@@ -35,10 +35,12 @@ try {
                 name: resource.displayName,
                 state: resource.state,
                 status: resource.status,
-                health: resource.healthStatus ?? resource.health
+                health: resource.healthStatus ?? resource.health,
+                exitCode: resource.exitCode
             }));
             console.error("AppHost resource states at stack-ready timeout:", JSON.stringify(resources));
-            const failed = state.resources.filter(resource => /failed|waiting|unhealthy/i.test(
+            const failed = state.resources.filter(resource => resource.displayName === "cognito-setup"
+                || /failed|waiting|unhealthy/i.test(
                 `${resource.state ?? ""} ${resource.healthStatus ?? resource.health ?? ""}`));
             for (const resource of failed) {
                 const name = resource.name ?? resource.displayName;

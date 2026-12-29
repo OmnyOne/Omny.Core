@@ -81,7 +81,7 @@
 | `samples/Cognito` | Dependency-free local Cognito bootstrap creating the user pool, authorization-code client, and test users used by Playwright. |
 | `tests/e2e` | TypeScript Playwright harness managing AppHost lifecycle, OIDC helpers, video/demo capture, and cross-host acceptance tests. | 
 | `deploy` | Pulumi TypeScript definitions for AWS + Neon (and future Cloudflare) deployment (S3 state, CloudFront, Pages, Lambda, SQS, Neon project/branches, D1, Workers). | 
-| `.github/workflows/tests.yml` | Parallel library, PostgreSQL/SQS, Worker, and AppHost sample jobs. Hosted run `52436794921` passed the first three jobs; both AppHost jobs timed out with `api` and `typescript` in `FailedToStart`. The E2E runner now prints failed-resource logs on timeout; the hosted startup exception still needs diagnosis. |
+| `.github/workflows/tests.yml` | Parallel library, PostgreSQL/SQS, Worker, and AppHost sample jobs. Hosted run `52436794921` passed the first three jobs; both AppHost jobs timed out after the `cognito-setup` executable exited 1. The E2E runner now prints that one-shot resource's logs at timeout, and the bootstrap retries transient Cognito readiness errors. A hosted rerun is needed to confirm the cause and fix. |
 
 ## 3. Technology Stack and Integration Boundaries
 

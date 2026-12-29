@@ -23,7 +23,7 @@ GitHub Actions defines parallel jobs for library checks, PostgreSQL and SQS inte
 
 The deployment suite typechecks Pulumi configuration and tests Cognito pool/client/domain settings, route-origin validation, CloudFront API pattern-to-origin mapping, and the Neon dynamic resource's project/branch lifecycle against mocks. The library job also checks Pages cache headers for uncached roots and immutable fingerprinted assets. These checks do not verify a Neon account or create cloud resources. An AWS account preview is still needed to confirm provider behavior and hosted-domain availability. CloudWatch alarm definitions are typechecked but require a deployed AWS stack to confirm emitted metrics, thresholds, and SNS delivery.
 
-The Worker smoke test allows up to 180 seconds for Wrangler's cold build and local server startup. When `stack-ready` times out, the AppHost browser job reports resource names, states, and health values, then prints the Aspire logs for failed and waiting resources. The job also uploads Aspire CLI logs with the test artifact.
+The Worker smoke test allows up to 180 seconds for Wrangler's cold build and local server startup. When `stack-ready` times out, the AppHost browser job reports resource names, states, health values, and exit codes, then prints Aspire logs for failed and waiting resources plus the one-shot Cognito bootstrap. The bootstrap retries transient errors while the local Cognito API and discovery endpoint become ready. The job also uploads Aspire CLI logs with the test artifact.
 
 The Blazor and React account controls build successfully. The focused browser test with the control assertions passed in both AppHost/frontend combinations locally.
 

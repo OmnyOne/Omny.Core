@@ -8,7 +8,7 @@ const region = process.env.AWS_REGION ?? "us-east-1";
 const poolName = "omny-local";
 const clientName = "omny-local-browser";
 
-let pools = await cognito("ListUserPools", { MaxResults: 60 });
+let pools = await retryUntilReady("Cognito API", () => cognito("ListUserPools", { MaxResults: 60 }));
 let pool = pools.UserPools?.find(candidate => candidate.Name === poolName);
 if (!pool) {
     const created = await cognito("CreateUserPool", {
@@ -58,11 +58,17 @@ if (!client?.ClientId) throw new Error("The local Cognito service did not return
 
 const aliceSubject = await ensureUser("alice@example.test");
 const bobSubject = await ensureUser("bob@example.test");
-const discoveryResponse = await fetch(`${endpoint}/${pool.Id}/.well-known/openid-configuration`, {
-    signal: AbortSignal.timeout(5_000)
+const discovery = await retryUntilReady("Cognito discovery", async () => {
+    const response = await fetch(`${endpoint}/${pool.Id}/.well-known/openid-configuration`, {
+        signal: AbortSignal.timeout(5_000)
+    });
+    if (!response.ok) {
+        const error = new Error(`Local Cognito discovery failed (${response.status}).`);
+        error.retryable = response.status === 429 || response.status >= 500;
+        throw error;
+    }
+    return response.json();
 });
-if (!discoveryResponse.ok) throw new Error(`Local Cognito discovery failed (${discoveryResponse.status}).`);
-const discovery = await discoveryResponse.json();
 const issuerUrl = typeof discovery.issuer === "string" ? new URL(discovery.issuer) : undefined;
 const endpointUrl = new URL(endpoint);
 if (!issuerUrl || !["http:", "https:"].includes(issuerUrl.protocol)
@@ -111,8 +117,34 @@ async function cognito(action, payload) {
         signal: AbortSignal.timeout(10_000)
     });
     const body = await response.text();
-    if (!response.ok) throw new Error(`${action} failed (${response.status}): ${body}`);
+    if (!response.ok) {
+        const error = new Error(`${action} failed (${response.status}): ${body}`);
+        error.retryable = response.status === 429 || response.status >= 500;
+        throw error;
+    }
     return body ? JSON.parse(body) : {};
+}
+
+async function retryUntilReady(service, operation) {
+    const deadline = Date.now() + 30_000;
+    let delay = 250;
+    let lastError;
+    while (Date.now() < deadline) {
+        try {
+            return await operation();
+        } catch (error) {
+            lastError = error;
+            const retryable = error?.retryable ?? (error instanceof TypeError
+                || error?.name === "TimeoutError"
+                || error?.name === "AbortError");
+            if (!retryable) throw error;
+            await new Promise(resolve => setTimeout(resolve, delay));
+            delay = Math.min(delay * 2, 2_000);
+        }
+    }
+    throw new Error(`${service} did not become ready within 30 seconds at ${endpoint}: ${lastError?.message ?? "no response"}`, {
+        cause: lastError
+    });
 }
 
 function required(name) {
