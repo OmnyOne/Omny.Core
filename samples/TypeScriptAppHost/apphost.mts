@@ -66,7 +66,7 @@ applications.push({
 const definition: OmnyAppHostDefinition = {
     gatewayPort,
     traceSamplingRate: sampling,
-    floci: {
+    awsEmulator: {
         bootstrap: {
             name: "cognito-setup",
             command: "node",

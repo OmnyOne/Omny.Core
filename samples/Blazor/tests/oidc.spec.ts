@@ -3,7 +3,7 @@ import { signIn, signInWithBff } from "../../../tests/e2e/oidc.ts";
 
 test("Cognito PKCE callback establishes and refreshes a server-side browser session", async ({ page, context, baseURL }) => {
     const issuer = process.env.OMNY_OIDC_URL;
-    test.skip(!issuer, "Local Floci Cognito configuration is missing.");
+    test.skip(!issuer, "Local Cognito configuration is missing.");
     const session = await signInWithBff(page, "alice", baseURL!);
     expect(session).toEqual({ status: 200, body: { authenticated: true, userId: process.env.OMNY_COGNITO_ALICE_SUBJECT } });
     await expect(page.getByRole("link", { name: "Sign out" })).toBeVisible();
@@ -47,7 +47,7 @@ test("Cognito PKCE callback establishes and refreshes a server-side browser sess
 for (const user of ["alice", "bob"]) {
     test(`Cognito signs in ${user} through PKCE and the API identifies its subject`, async ({ page, request, baseURL }) => {
         const issuer = process.env.OMNY_OIDC_URL;
-        test.skip(!issuer, "Local Floci Cognito configuration is missing.");
+        test.skip(!issuer, "Local Cognito configuration is missing.");
         const accessToken = await signIn(page, request, user, baseURL!, issuer!);
         const response = await request.get("/auth/session", { headers: { Authorization: `Bearer ${accessToken}` } });
         expect(response.ok()).toBeTruthy();

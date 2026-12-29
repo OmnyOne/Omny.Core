@@ -21,7 +21,7 @@ if (!pool) {
     });
     pool = created.UserPool;
 }
-if (!pool?.Id) throw new Error("Floci did not return a Cognito user-pool ID.");
+if (!pool?.Id) throw new Error("The local Cognito service did not return a user-pool ID.");
 
 const clients = await cognito("ListUserPoolClients", { UserPoolId: pool.Id, MaxResults: 60 });
 let client = clients.UserPoolClients?.find(candidate => candidate.ClientName === clientName);
@@ -54,20 +54,20 @@ if (!client) {
         SupportedIdentityProviders: ["COGNITO"]
     });
 }
-if (!client?.ClientId) throw new Error("Floci did not return a Cognito app-client ID.");
+if (!client?.ClientId) throw new Error("The local Cognito service did not return an app-client ID.");
 
 const aliceSubject = await ensureUser("alice@example.test");
 const bobSubject = await ensureUser("bob@example.test");
 const discoveryResponse = await fetch(`${endpoint}/${pool.Id}/.well-known/openid-configuration`, {
     signal: AbortSignal.timeout(5_000)
 });
-if (!discoveryResponse.ok) throw new Error(`Floci Cognito discovery failed (${discoveryResponse.status}).`);
+if (!discoveryResponse.ok) throw new Error(`Local Cognito discovery failed (${discoveryResponse.status}).`);
 const discovery = await discoveryResponse.json();
 const issuerUrl = typeof discovery.issuer === "string" ? new URL(discovery.issuer) : undefined;
 const endpointUrl = new URL(endpoint);
 if (!issuerUrl || !["http:", "https:"].includes(issuerUrl.protocol)
     || !["localhost", "127.0.0.1"].includes(issuerUrl.hostname) || issuerUrl.origin !== endpointUrl.origin)
-    throw new Error(`Floci Cognito advertised an unexpected local issuer: ${discovery.issuer}`);
+    throw new Error(`Local Cognito advertised an unexpected issuer: ${discovery.issuer}`);
 const configuration = {
     poolId: pool.Id,
     clientId: client.ClientId,
@@ -98,7 +98,7 @@ async function ensureUser(email) {
     });
     const user = await cognito("AdminGetUser", { UserPoolId: pool.Id, Username: email });
     const subject = user.UserAttributes?.find(attribute => attribute.Name === "sub")?.Value;
-    if (!subject) throw new Error(`Floci did not return the Cognito subject for ${email}.`);
+    if (!subject) throw new Error(`The local Cognito service did not return the subject for ${email}.`);
     return subject;
 }
 

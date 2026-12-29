@@ -54,12 +54,12 @@ public static class OmnyAppExtensions
 
 public sealed class OmnyApp(IDistributedApplicationBuilder builder)
 {
-    private const string FlociRegion = "us-east-1";
+    private const string AwsRegion = "us-east-1";
     private readonly List<Application> applications = [];
     private PostgresOptions? postgres;
     private CacheOptions? cache;
     private bool emulateAws;
-    private Func<IResourceBuilder<FlociAwsContainerResource>, IResourceBuilder<ExecutableResource>?>? configureFloci;
+    private AwsBootstrapDefinition? localAwsBootstrap;
     private TelemetryOptions telemetry = new();
     private IResourceBuilder<IResourceWithConnectionString>? externalUri;
     private IResourceBuilder<IResourceWithConnectionString>? platformExternalUri;
@@ -119,11 +119,10 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         return this;
     }
 
-    public OmnyApp WithFlociAws(
-        Func<IResourceBuilder<FlociAwsContainerResource>, IResourceBuilder<ExecutableResource>?>? configure = null)
+    public OmnyApp WithLocalAwsServices(AwsBootstrapDefinition? bootstrap = null)
     {
         emulateAws = true;
-        configureFloci = configure;
+        localAwsBootstrap = bootstrap;
         return this;
     }
 
@@ -304,23 +303,41 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         if (builder.ExecutionContext.IsRunMode && (emulateAws || usesDynamo))
         {
 #pragma warning disable ASPIRECERTIFICATES001
-            var floci = builder.AddFlociAws("floci", port: 4566, defaultRegion: FlociRegion).WithImageTag("2.7.0")
+            var emulator = builder.AddFlociAws("aws-local", port: 4566, defaultRegion: AwsRegion).WithImageTag("2.7.0")
                 .WithHttpsDeveloperCertificate()
                 .WithHostPort(4566);
 #pragma warning restore ASPIRECERTIFICATES001
-            floci.WithEnvironment("FLOCI_BASE_URL", "https://localhost:4566")
+            emulator.WithEnvironment("FLOCI_BASE_URL", "https://localhost:4566")
                 .WithEnvironment("FLOCI_HOSTNAME", "localhost");
-            var completionDependency = configureFloci?.Invoke(floci);
-            gateway.WaitFor(floci);
+            var completionDependency = AddAwsBootstrap(emulator);
+            gateway.WaitFor(emulator);
             foreach (var app in serverApps)
             {
-                app.ConnectAws(floci);
+                app.ConnectAws(emulator);
                 if (completionDependency is not null)
                     app.WaitForCompletion(completionDependency);
                 if (usesDynamo)
-                    app.SetEnvironment("OMNY_DYNAMODB_ENDPOINT", ReferenceExpression.Create($"{floci.Resource.PrimaryEndpoint}"));
+                    app.SetEnvironment("OMNY_DYNAMODB_ENDPOINT", ReferenceExpression.Create($"{emulator.Resource.PrimaryEndpoint}"));
             }
         }
+    }
+
+    private IResourceBuilder<ExecutableResource>? AddAwsBootstrap(
+        IResourceBuilder<FlociAwsContainerResource> emulator)
+    {
+        if (localAwsBootstrap is not { } definition)
+            return null;
+        var executable = builder.AddExecutable(definition.Name, definition.Command, definition.WorkingDirectory,
+                definition.Arguments)
+            .WithReference(emulator)
+            .WithEnvironment("AWS_REGION", definition.Region);
+        foreach (var (name, value) in definition.Environment)
+            executable.WithEnvironment(name, value);
+        foreach (var (name, resourceName) in definition.EnvironmentReferences)
+            executable.WithEnvironment(name, ReferenceExpression.Create($"{GetApplicationEndpoint(resourceName)}"));
+        if (definition.EndpointEnvironmentVariable is { Length: > 0 } endpointVariable)
+            executable.WithEnvironment(endpointVariable, ReferenceExpression.Create($"{emulator.Resource.PrimaryEndpoint}"));
+        return executable.WaitFor(emulator);
     }
 
     private Route[] OrderedRoutes()
@@ -356,7 +373,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             throw new ArgumentException("Use literal routes, prefix routes ending in /*, or /**.", nameof(patterns));
         applications.Add(new(name, normalized, options.IsFrontend, options.UsesPlatformDatabase, health, endpoint, gateway => gateway.WaitFor(resource), connect, waitForMigration,
             (key, value) => resource.WithEnvironment(key, value),
-            emulator => resource.WithReference(emulator).WithEnvironment("AWS_REGION", FlociRegion)
+            emulator => resource.WithReference(emulator).WithEnvironment("AWS_REGION", AwsRegion)
                 .WaitFor(emulator),
             prerequisite => resource.WaitForCompletion(prerequisite),
             sampling => resource.WithEnvironment("OMNY_TRACE_SAMPLING_RATE", sampling)

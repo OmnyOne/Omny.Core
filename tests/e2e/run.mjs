@@ -31,12 +31,25 @@ try {
         try {
             const state = JSON.parse(await run(aspire, ["describe", "--format", "Json", "--apphost", apphost], true));
             const resources = state.resources.map(resource => ({
+                resourceName: resource.name,
                 name: resource.displayName,
                 state: resource.state,
                 status: resource.status,
                 health: resource.healthStatus ?? resource.health
             }));
             console.error("AppHost resource states at stack-ready timeout:", JSON.stringify(resources));
+            const failed = state.resources.filter(resource => /failed|waiting|unhealthy/i.test(
+                `${resource.state ?? ""} ${resource.healthStatus ?? resource.health ?? ""}`));
+            for (const resource of failed) {
+                const name = resource.name ?? resource.displayName;
+                console.error(`Aspire logs for ${resource.displayName ?? name} (${name}):`);
+                try {
+                    const logs = await run(aspire, ["logs", name, "--tail", "100", "--format", "Table", "--apphost", apphost], true);
+                    console.error(logs || "Aspire returned no log lines for this resource.");
+                } catch (logError) {
+                    console.error(`Could not retrieve logs for ${name}:`, logError);
+                }
+            }
         } catch (diagnosticError) {
             console.error("Could not describe AppHost resources after readiness failed:", diagnosticError);
         }
@@ -45,7 +58,7 @@ try {
     const description = await run(aspire, ["describe", "--format", "Json", "--apphost", apphost], true);
     const resources = JSON.parse(description).resources;
     const expectedResources = [
-        "postgres", "omny-db", "db-init", "floci", "cognito-setup", "api", "typescript", "ui", "stack-ready",
+        "postgres", "omny-db", "db-init", "aws-local", "cognito-setup", "api", "typescript", "ui", "stack-ready",
         ...(process.env.OMNY_PLATFORM_DB_NAME ? ["omny-platform-db", "platform-db-init"] : []),
         ...(process.env.OMNY_ENABLE_CACHES === "1" ? ["redis"] : [])
     ];

@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace Omny.Core.AspNet;
 
-internal sealed class FlociOutboxQueue : IEventTransport, IDisposable
+internal sealed class LocalSqsOutboxQueue : IEventTransport, IDisposable
 {
     private readonly AmazonSQSClient client;
     private readonly string queueName;
@@ -18,14 +18,14 @@ internal sealed class FlociOutboxQueue : IEventTransport, IDisposable
     private readonly OmnyEventHandlers handlers;
     private volatile Queue? queue;
 
-    public FlociOutboxQueue(IConfiguration configuration, string queueName, PostgresEvents events, IServiceProvider services, OmnyEventHandlers handlers)
+    public LocalSqsOutboxQueue(IConfiguration configuration, string queueName, PostgresEvents events, IServiceProvider services, OmnyEventHandlers handlers)
     {
         this.queueName = queueName;
         this.events = events;
         this.services = services;
         this.handlers = handlers;
         var endpoint = configuration["AWS_ENDPOINT_URL"] ??
-            throw new InvalidOperationException("The local SQS queue requires the Floci endpoint from Aspire.");
+            throw new InvalidOperationException("The local SQS queue requires the AWS service emulator endpoint from Aspire.");
         client = new AmazonSQSClient(new BasicAWSCredentials("test", "test"), new AmazonSQSConfig
         {
             ServiceURL = endpoint,

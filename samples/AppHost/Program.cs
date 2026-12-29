@@ -67,9 +67,9 @@ builder.AddOmnyApplication(new OmnyAppHostDefinition
     TraceSamplingRate = builder.Configuration["OMNY_TRACE_SAMPLING_RATE"] is { } rate
         ? double.Parse(rate, CultureInfo.InvariantCulture)
         : 0.1,
-    Floci = new OmnyFlociDefinition
+    AwsEmulator = new AwsEmulatorDefinition
     {
-        Bootstrap = new OmnyFlociExecutableDefinition
+        Bootstrap = new AwsBootstrapDefinition
         {
             Name = "cognito-setup",
             Command = "node",

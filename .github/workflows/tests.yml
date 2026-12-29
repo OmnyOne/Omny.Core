@@ -57,7 +57,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      floci:
+      aws-emulator:
         image: floci/floci:2.7.0
         ports:
           - 4566:4566
@@ -74,7 +74,7 @@ jobs:
         run: dotnet run --project src/Omny.Core.Postgres
         env:
           OMNY_DB_SCRIPTS: ${{ github.workspace }}/samples/Api/migrations
-      - name: Wait for Floci
+      - name: Wait for local AWS service emulator
         run: |
           for attempt in {1..30}; do
             if (echo > /dev/tcp/127.0.0.1/4566) 2>/dev/null; then exit 0; fi

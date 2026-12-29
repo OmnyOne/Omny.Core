@@ -95,11 +95,11 @@ public static class OmnyAspNetCore
         if (config["OMNY_SQS_DEFAULT_QUEUE"] is not null)
             services.TryAddSingleton<IAmazonSQS>(_ => new AmazonSQSClient());
         if (!aws && config["OMNY_SQS_LOCAL_QUEUE_NAME"] is { Length: > 0 } queueName)
-            services.TryAddSingleton(provider => new FlociOutboxQueue(config, queueName, provider.GetRequiredService<PostgresEvents>(),
+            services.TryAddSingleton(provider => new LocalSqsOutboxQueue(config, queueName, provider.GetRequiredService<PostgresEvents>(),
                 provider, provider.GetRequiredService<OmnyEventHandlers>()));
         services.TryAddSingleton<IEventTransport>(provider =>
         {
-            if (provider.GetService<FlociOutboxQueue>() is { } queue)
+            if (provider.GetService<LocalSqsOutboxQueue>() is { } queue)
                 return queue;
             if (provider.GetService<IAmazonSQS>() is { } sqs)
                 return SqsEvents.FromEnvironment(sqs);
@@ -112,7 +112,7 @@ public static class OmnyAspNetCore
             services.AddHostedService(provider => new LocalOutboxPump(provider.GetRequiredService<PostgresEvents>(),
                 provider.GetRequiredService<IEventTransport>(),
                 [new Tenant(""), .. config.GetSection("Omny:TenantDatabases").GetChildren().Select(item => new Tenant(item.Key))],
-                provider.GetService<FlociOutboxQueue>(), provider.GetRequiredService<ILogger<LocalOutboxPump>>()));
+                provider.GetService<LocalSqsOutboxQueue>(), provider.GetRequiredService<ILogger<LocalOutboxPump>>()));
         return builder;
     }
 
@@ -208,7 +208,7 @@ public static class OmnyAspNetCore
                     return;
                 }
                 await database.CheckAsync(options.ReadinessSql ?? "SELECT 1", context.RequestAborted);
-                var queue = services.GetService<FlociOutboxQueue>();
+                var queue = services.GetService<LocalSqsOutboxQueue>();
                 context.Response.StatusCode = queue is null || await queue.IsHealthyAsync(context.RequestAborted) ? 200 : 503;
             }
             catch (Exception exception) when (exception is Npgsql.NpgsqlException or Amazon.Runtime.AmazonServiceException or HttpRequestException or TimeoutException)

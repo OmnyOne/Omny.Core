@@ -12,7 +12,7 @@
 
 * **Consistent Relational Core, Portable Runtime:** Applications target **PostgreSQL** as the primary relational engine across environments—running in **local containers** (orchestrated by Aspire) for development and on **Neon Serverless Postgres (neon.com in AWS)** in production—while keeping application domain code decoupled from cloud-specific host and messaging runtimes.
 
-  * **Tier-1 Targets:** **Local Aspire (Containerized Postgres + Floci)** for development/testing, and **AWS + Neon Serverless Postgres** for zero-idle-cost production.
+  * **Tier-1 Targets:** **Local Aspire (Containerized Postgres + local AWS services)** for development/testing, and **AWS + Neon Serverless Postgres** for zero-idle-cost production. Floci is the current local AWS-service emulator.
 
   * **Tier-2 / Future-Validated Target:** **Cloudflare** (Workers, Hyperdrive/Postgres, D1, Pages). Enforcing NativeAOT, avoiding EF Core, and maintaining clean `ISql` boundaries ensure we do not paint ourselves into a corner that prevents future Cloudflare adoption. *(SQLite is only relevant for future local use and insofar as future Cloudflare D1 compatibility requires clean SQL boundaries, not as a Tier-1 primary target).*
 
@@ -59,10 +59,10 @@
 | **Adapters** | `Omny.Core.Events.Postgres` | PostgreSQL outbox claim SQL (`FOR UPDATE SKIP LOCKED`). Boundary: owns only irreducible SQL dialect behavior. | 
 | **Adapters** | `Omny.Core.Events.Sqs` | AWS SQS transport and Lambda outbox recovery signal parsing. | 
 | **Hosts** | `Omny.Core.AspNet` | ASP.NET Core endpoint adapter, auth/session middleware (including strict `Origin`/`Sec-Fetch-Site` CSRF checks), request identity, and OpenAPI metadata translation. | 
-| **Hosts** | `Omny.Core.AspNet.Hosting` | High-level ASP.NET Core composition (`AddOmnyAspNetCore` / `UseOmnyAspNetCore`), default DI, readiness checks, and local Floci/outbox adapters. | 
+| **Hosts** | `Omny.Core.AspNet.Hosting` | High-level ASP.NET Core composition (`AddOmnyAspNetCore` / `UseOmnyAspNetCore`), default DI, readiness checks, and local SQS/outbox adapter. |
 | **Hosts** | `Omny.Core.SharpFlare` | Cloudflare Worker endpoint adapter (`OmnyWorker.RunAsync`) and D1 `ISql` implementation (maintained for future Cloudflare viability). | 
 | **Infra / Ops** | `Omny.Core.Telemetry` | OpenTelemetry registration, ASP.NET/HTTP instrumentation, OTLP exporter, sampling config, and distributed event tracing helpers. | 
-| **Infra / Ops** | `Omny.Core.Aspire` | Aspire composition facade: app/route patterns, containerized Postgres (or Neon branch connection) + migrations, Floci, optional caches, telemetry, YARP gateway, and route manifest export. | 
+| **Infra / Ops** | `Omny.Core.Aspire` | Aspire composition facade: app/route patterns, containerized Postgres (or Neon branch connection) + migrations, local AWS services, optional caches, telemetry, YARP gateway, and route manifest export. Floci is isolated as the current emulator adapter. |
 | **Infra / Ops** | `Omny.Core.Postgres` | Lightweight migration runner executable supporting separated `omny_*` core migrations and application domain migrations. | 
 
 ### Shared TypeScript, Samples, and Tooling
@@ -75,13 +75,13 @@
 | `samples/Worker` | SharpFlare Worker/WASM executable running `samples/Api` against Cloudflare D1 (validates AOT/WASM portability). | 
 | `samples/EventHost` | AWS Lambda SQS/recovery executable using source-generated JSON, shared durable event types, PostgreSQL, and SQS. | 
 | `samples/TypeScript` | Node API sample demonstrating shared C#/TS tenant profiles, sessions, permissions, and distributed tracing. | 
-| `samples/AppHost` | C# Aspire AppHost composing frontends, C#/TS APIs, containerized Postgres (or Neon branch), migrations, Floci SQS/DynamoDB/Cognito, optional Redis, telemetry, and YARP. |
+| `samples/AppHost` | C# Aspire AppHost composing frontends, C#/TS APIs, containerized Postgres (or Neon branch), migrations, local Cognito/SQS/DynamoDB services, optional Redis, telemetry, and YARP. |
 | `samples/TypeScriptAppHost` | TypeScript Aspire AppHost passing the mixed-language application definitions to the shared `Omny.Core.Aspire` Polyglot composition method. |
 | `samples/Blazor`, `React`, `Pwa` | Frontend SPA/PWA implementations (.NET 10+ Blazor WASM and React) with uncached root loaders, immutable content-hashed modules, and C# WASM plugin execution. | 
-| `samples/Cognito` | Dependency-free Floci Cognito bootstrap creating the local user pool, authorization-code client, and test users used by Playwright. |
+| `samples/Cognito` | Dependency-free local Cognito bootstrap creating the user pool, authorization-code client, and test users used by Playwright. |
 | `tests/e2e` | TypeScript Playwright harness managing AppHost lifecycle, OIDC helpers, video/demo capture, and cross-host acceptance tests. | 
 | `deploy` | Pulumi TypeScript definitions for AWS + Neon (and future Cloudflare) deployment (S3 state, CloudFront, Pages, Lambda, SQS, Neon project/branches, D1, Workers). | 
-| `.github/workflows/tests.yml` | Parallel CI workflows for library verification and sample test suites *(hosted GitHub execution pending verification)*. | 
+| `.github/workflows/tests.yml` | Parallel library, PostgreSQL/SQS, Worker, and AppHost sample jobs. Hosted run `52436794921` passed the first three jobs; both AppHost jobs timed out with `api` and `typescript` in `FailedToStart`. The E2E runner now prints failed-resource logs on timeout; the hosted startup exception still needs diagnosis. |
 
 ## 3. Technology Stack and Integration Boundaries
 
@@ -96,7 +96,7 @@
 | **PostgreSQL (Local Container & Neon on AWS)** | **Tier-1** primary relational persistence | Enforce plural lowercase `snake_case`. Avoid exotic Postgres-only extensions/types (e.g., array columns) in shared schemas so future Cloudflare D1/Hyperdrive compatibility remains straightforward. | 
 | **Neon DB Branching** | Ephemeral dev, CI, and test environments | Copy-on-write database branches integrated into Aspire/CI/Pulumi workflows for fast isolated schema testing and preview stacks without idle DB cost. | 
 | **Aspire & YARP** | Local orchestration & reverse proxy | Both AppHosts invoke the same exported `Omny.Core.Aspire` composition method. Its YARP resource routes nested paths (e.g., `/api/sample/*` -> TS, `/api/*` -> C#). |
-| **Floci** | Local AWS service emulation | Provides local Cognito user pools and OIDC, SQS, and optional DynamoDB in Aspire without cloud dependencies. |
+| **Local AWS-service emulator** | Local development adapter | Provides Cognito, SQS, and optional DynamoDB endpoints to Aspire resources. Floci is the current provider and is isolated behind the `Omny.Core.Aspire` adapter. |
 | **AWS (SQS/Lambda/S3/X-Ray)** | **Tier-1** production compute, async delivery & recovery | Outbox -> SQS -> Handler Lambda; CloudWatch log subscriptions trigger recovery Lambdas; ADOT exports traces to X-Ray. Architected for scale-to-zero free-tier efficiency. | 
 | **Cloudflare** | **Tier-2 (Future)** Pages, Workers, Hyperdrive, D1 | Static UI on Pages; future C# WASM APIs on Workers; Hyperdrive (to Neon) or D1 for data. Kept viable via AOT and SQL boundaries. | 
 | **TypeScript & Playwright** | TS runtime, AppHost, and E2E testing | Playwright is the mandatory acceptance harness across all hosts, gated by a single `stack-ready` health resource. | 
@@ -113,7 +113,7 @@ Moving an application from local execution to cloud production swaps infrastruct
 
 | Profile | Tier | Topology & Dependencies | Acceptance Proof | 
 | ----- | ----- | ----- | ----- | 
-| **Local Development** | **Tier-1** | Aspire orchestrating local processes, **containerized PostgreSQL** (or an optional remote **Neon dev branch**), Floci SQS emulation, local blob/timer adapters, and OTLP dashboard. | Start via `AppHost` and pass all domain E2E scenarios with zero cloud dependencies (or optionally linked to a Neon branch). | 
+| **Local Development** | **Tier-1** | Aspire orchestrating local processes, **containerized PostgreSQL** (or an optional remote **Neon dev branch**), local AWS SQS/Cognito/DynamoDB services, local blob/timer adapters, and OTLP dashboard. | Start via `AppHost` and pass all domain E2E scenarios with zero cloud dependencies (or optionally linked to a Neon branch). |
 | **AWS + Neon Production** | **Tier-1** | Horizontally scalable AWS Lambda APIs, SQS event consumers, EventBridge schedules, S3 blobs, X-Ray telemetry, and **Neon Serverless Postgres on AWS** (scale-to-zero compute + pooled connections). | Deploy the same application package within AWS/Neon free-tier bounds and pass identical domain contract tests. | 
 | **Cloudflare Distributed** | **Tier-2** | Cloudflare Workers (NetWasm), Hyperdrive (connecting to Neon Postgres) or D1, Queues, R2, and Pages. | Validated incrementally via `samples/Worker` smoke tests so core contracts remain compatible for future full adoption. | 
 
@@ -149,13 +149,13 @@ Browser ──▶ Aspire YARP Gateway (`stack-ready`)
 
 Dependencies:
   • Platform DB & Domain DB (Postgres Container or Neon Branch) ──▶ Migration Runner ──▶ C# & TS APIs
-  • C# API Outbox ──▶ Floci SQS ──▶ Local SQS Consumer
-  • Floci Cognito ──▶ Managed Login / PKCE ──▶ ASP.NET Core BFF ──▶ PostgreSQL Session
+  • C# API Outbox ──▶ Local SQS emulator ──▶ Local SQS Consumer
+  • Local Cognito service ──▶ Managed Login / PKCE ──▶ ASP.NET Core BFF ──▶ PostgreSQL Session
   • C# and TypeScript APIs ──▶ Shared OIDC and browser-session contracts
   • OTLP ──▶ Aspire Telemetry Dashboard
 ```
 
-* **Truthful Readiness:** YARP exposes a single `stack-ready` endpoint for Playwright. It remains unhealthy until core and domain migrations complete, SQL connections succeed, and configured queues (Floci) respond.
+* **Truthful Readiness:** YARP exposes a single `stack-ready` endpoint for Playwright. It remains unhealthy until core and domain migrations complete, SQL connections succeed, and configured local AWS queues respond.
 
 ### API Composition & Hosts
 
@@ -185,7 +185,7 @@ Dependencies:
 
 ### Authentication & Sessions
 
-* Pulumi creates AWS Cognito pool, public PKCE client, and hosted-login resources by default. Both Aspire AppHosts provision Floci Cognito for local managed login.
+* Pulumi creates AWS Cognito pool, public PKCE client, and hosted-login resources by default. Both Aspire AppHosts provision local Cognito for managed login through the AWS emulator adapter.
 
 * ASP.NET Core hosts expose authorization-code/PKCE login and callback routes. The callback validates state, exchanges the code, verifies the access token against the tenant issuer/client, and creates an opaque PostgreSQL session. Provider refresh credentials use an HttpOnly, Secure cookie bound to that session; refresh rotates both credentials and rejects an identity change.
 
@@ -217,7 +217,7 @@ To prevent every new SaaS product from rebuilding standard B2B/B2C infrastructur
 
 * **Atomic Writes & Event Context:** Business state changes and durable outbox envelopes commit in a single Domain DB SQL transaction. Envelopes carry **`TenantId`**, **user/actor context**, and the **root `TraceId`**. Because most applications operate on a single tenant type, event handlers receive `TenantId` and dynamically resolve any additional tenant metadata or rules through registered plugins without bloating envelopes with full policy snapshots.
 
-* **At-Least-Once Delivery & Recovery:** Dispatchers claim rows (`FOR UPDATE SKIP LOCKED`), publish to SQS (or local Floci), and mark sent. Consumers persist deduplication/inbox keys transactionally with side effects. API and handler Lambdas flush pending events post-invocation; CloudWatch log triggers and scheduled sweeps invoke a recovery Lambda to retry stalled messages by source ID.
+* **At-Least-Once Delivery & Recovery:** Dispatchers claim rows (`FOR UPDATE SKIP LOCKED`), publish to SQS (or the local SQS emulator), and mark sent. Consumers persist deduplication/inbox keys transactionally with side effects. API and handler Lambdas flush pending events post-invocation; CloudWatch log triggers and scheduled sweeps invoke a recovery Lambda to retry stalled messages by source ID.
 
 * **Distributed Tracing:** OpenTelemetry sampling rates propagate via environment variables. Root `TraceId` and trace context embed directly into durable event envelopes, correlating HTTP requests, outbox flushes, SQS deliveries, and TS services in Aspire OTLP or AWS X-Ray (via ADOT).
 
@@ -241,11 +241,11 @@ To prevent every new SaaS product from rebuilding standard B2B/B2C infrastructur
 
 * **Multi-Host Execution:** Shared `samples/Api` running on both ASP.NET Core (`Omny.Core.AspNet.Hosting`) and SharpFlare Workers (`OmnyWorker.RunAsync` + D1 smoke test).
 
-* **Data & Messaging:** Containerized PostgreSQL + `Dapper.AOT`, SQL migration runner, transactional Postgres outbox, Floci SQS emulation, and Lambda event/recovery hosts.
+* **Data & Messaging:** Containerized PostgreSQL + `Dapper.AOT`, SQL migration runner, transactional Postgres outbox, local SQS emulation, and Lambda event/recovery hosts.
 
-* **Polyglot & E2E Suite:** C# and TypeScript Aspire AppHosts, YARP nested routing, shared C#/TS browser sessions and RBAC, Floci Cognito OIDC, and Blazor/React PWA frontends.
+* **Polyglot & E2E Suite:** C# and TypeScript Aspire AppHosts, YARP nested routing, shared C#/TS browser sessions and RBAC, local Cognito OIDC, and Blazor/React PWA frontends.
 
-* **Recent Verification:** API and both AppHost builds pass without warnings. C# AppHost with Blazor passes 15 browser tests with 3 skipped; C# AppHost with React and TypeScript AppHost with React each pass 16 with 2 skipped. All combinations exercise the Floci Cognito BFF callback, provider refresh, application-session rotation, logout, Blazor and React PWA update recovery, and C#/TypeScript session parity. The SharpFlare Worker D1 smoke test passes.
+* **Recent Verification:** API and both AppHost builds pass without warnings. C# AppHost with Blazor passes 15 browser tests with 3 skipped; C# AppHost with React and TypeScript AppHost with React each pass 16 with 2 skipped. All combinations exercise the local Cognito BFF callback, provider refresh, application-session rotation, logout, Blazor and React PWA update recovery, and C#/TypeScript session parity. The SharpFlare Worker D1 smoke test passes.
 
 ### Incomplete or Unproven
 
@@ -257,7 +257,7 @@ To prevent every new SaaS product from rebuilding standard B2B/B2C infrastructur
 
 * **SaaS Factory Primitives:** Entitlements/billing, scheduled jobs, notifications, blob storage, audit logs, and self-serve onboarding/invitations are not yet abstracted.
 
-* **Live Cloud & CI Execution:** GitHub-hosted Actions and live AWS + Neon Pulumi deployments (including Cognito hosted-domain availability, callback, and free-tier cost verification) have not yet been executed end-to-end.
+* **Live Cloud & CI Execution:** Hosted GitHub Actions has run. Library, PostgreSQL/SQS, and Worker jobs pass, while both sample jobs currently time out before API readiness. The runner now prints logs for failed and waiting resources so the hosted startup exception can be diagnosed. Live AWS + Neon Pulumi deployments (including Cognito hosted-domain availability, callback, and free-tier cost verification) remain unverified.
 
 * **Host Ergonomics & Governance:** TypeScript and `EventHost` still require more boilerplate than ASP.NET Core; DB tenant provisioning/deletion UI, domain ownership verification, and strict `Origin`/`Sec-Fetch-Site` middleware parity across C#/TS remain unbuilt or partially implemented.
 
@@ -307,8 +307,8 @@ Lock down these core contracts to support multi-repo SaaS development and zero-c
 | 2. Database split | ASP.NET Core accepts `OMNY_PLATFORM_DATABASE` and defaults to co-location. Both Aspire AppHosts now have an opt-in `OMNY_PLATFORM_DB_NAME` path with separate migrations and API readiness dependencies. The PostgreSQL runner accepts `OMNY_MIGRATION_DATABASE` for a direct migration connection and `OMNY_DB_MIGRATIONS` for validated file selection. The Aspire library, API host, and C# AppHost builds pass. With Node.js 26.13.0 from nvm, the TypeScript AppHost typecheck and route-manifest tests pass. See [deployment](deployment.md#separate-postgresql-connections). |
 | 3. Neon branching | External PostgreSQL and per-run database naming are supported. Neon branch creation and cleanup hooks remain open. |
 | 4. Host conventions | Existing environment-based host defaults remain. A cross-host configuration contract and smaller EventHost/TypeScript composition helpers remain open. |
-| 5. AppHost parity | Both AppHosts now invoke `AddOmnyApplication` from `Omny.Core.Aspire`; Aspire generates the TypeScript SDK from that C# integration, so Postgres, Floci, migrations, service wiring, telemetry, and YARP are created by one implementation. The integration and C# AppHost build cleanly, the TypeScript AppHost typechecks, and the focused Cognito callback browser test passes under both AppHosts. The E2E runner checks the common resource names. The separate-platform-database plus Redis/DynamoDB profile also passes under both; external PostgreSQL combinations, a versioned route/resource manifest, and hosted CI verification remain open. |
-| 6. Hosted CI and Aspire policy | The local Aspire CLI is 17.0.2 and the GitHub workflow pins the same version. GitHub-hosted runner verification and a policy for tracking future stable versions remain open. |
+| 5. AppHost parity | Both AppHosts now invoke `AddOmnyApplication` from `Omny.Core.Aspire`; Aspire generates the TypeScript SDK from that C# integration, so Postgres, local AWS services, migrations, service wiring, telemetry, and YARP are created by one implementation. The integration and C# AppHost build cleanly, the TypeScript AppHost typechecks, and the focused Cognito callback browser test passes under both AppHosts. The E2E runner checks the common resource names. The separate-platform-database plus Redis/DynamoDB profile also passes under both; external PostgreSQL combinations, a versioned route/resource manifest, and hosted CI verification remain open. |
+| 6. Hosted CI and Aspire policy | The local Aspire CLI is 17.0.2 and the GitHub workflow pins the same version. Hosted CI passes library, PostgreSQL/SQS, and Worker jobs; both sample matrices currently time out with backend resources in `FailedToStart`. Per-resource log output is added to the timeout path, and the next step is to resolve the reported startup exception. Track future stable Aspire versions after the sample jobs pass. |
 
 #### Priority 1: Near-Term C# WASM Plugins, Tenancy, and Access
 
@@ -379,10 +379,10 @@ All four primitives remain open. No `Omny.Core.SaaS` project, scheduled job cont
 | Item | Progress |
 | --- | --- |
 | 1. API diagnostics | Added `OMNY002` for same-type route collisions, `OMNY003` for blank or duplicate OpenAPI metadata, and `OMNY004` for ASP.NET authorization attributes that bypass the portable endpoint contract. `OMNY001` covers unsupported handlers and parameters. A Roslyn generator fixture verifies each diagnostic and a clean route. |
-| 2. Production auth | Complete locally at the BFF and provider-flow level. Pulumi creates the default AWS Cognito pool, public PKCE client, and hosted-login domain and injects issuer, client, callback, login, and logout settings into Lambda. The ASP.NET Core BFF validates state and access tokens, creates opaque PostgreSQL sessions, refreshes provider credentials, rotates session cookies, and clears local/provider state on logout. Blazor and React expose sign-in/sign-out controls and both production builds pass. The prior three AppHost/frontend browser combinations pass managed login, BFF callback, refresh, logout, and C#/TypeScript session checks; added browser assertions for the new UI controls await an AppHost rerun because Aspire startup stalled before readiness in this shell. Live AWS hosted-domain/callback verification and hosted CI remain open. |
+| 2. Production auth | Complete locally at the BFF and provider-flow level. Pulumi creates the default AWS Cognito pool, public PKCE client, and hosted-login domain and injects issuer, client, callback, login, and logout settings into Lambda. The ASP.NET Core BFF validates state and access tokens, creates opaque PostgreSQL sessions, refreshes provider credentials, rotates session cookies, and clears local/provider state on logout. Blazor and React expose sign-in/sign-out controls and both production builds pass. All three AppHost/frontend browser combinations pass locally, including managed login, BFF callback, refresh, logout, C#/TypeScript session checks, and the account controls. The latest hosted run passed library, PostgreSQL/SQS, and Worker jobs but both sample jobs timed out with backend resources in `FailedToStart`; resource log output is now captured at the timeout. Live AWS hosted-domain/callback verification and hosted sample CI remain open. |
 | 3. Asset caching | The shared Pages headers mark all paths `no-store`, then mark `assets/*` and `tenant-ui/*` immutable; a Node test checks those rules. React and tenant modules are fingerprinted. The Blazor Release publish hook verifies the index references existing fingerprinted tenant and bootstrap scripts and rejects any unhashed `_framework` asset. Browser coverage verifies fingerprinted tenant modules and exactly one reload of controlled tabs after both Blazor and React worker updates. Live Pages and CloudFront header checks remain open. |
-| 4. Multi-origin deployment | AWS CloudFront maps each API route-manifest origin to the managed C# API or an HTTPS endpoint from `OMNY_API_ORIGINS_JSON`, adding the shared secret to each origin. The TypeScript sample validates that credential and the gateway tenant-domain header. AppHost route declarations are inputs to the same `AddOmnyApplication` integration, which materializes YARP and exports the Pulumi manifest shape. Fixtures verify ordered route origins and patterns match the C# graph, and verify CloudFront maps each API pattern to its named origin. The E2E runner asserts the shared Postgres, migration, Floci, Cognito bootstrap, C# API, TypeScript API, UI, and gateway resource graph in both AppHosts; the focused Cognito callback browser test passes on both after the Polyglot refactor. The separate-platform-database plus Redis/DynamoDB profile also passes under both AppHosts. Pulumi can create or reuse a Neon project and branch, wait for provisioning, and pass a pooled connection URI to Lambda and event delivery as a secret. External PostgreSQL combinations and live mixed-host/Neon deployment remain open. |
-| 5. Cloudflare and publishing | The Worker drains pending D1 outbox events on a five-minute scheduled trigger, retries bad rows up to five times, and marks exhausted rows dead-lettered. A Wrangler-backed operator CLI lists pending/dead-lettered rows, requeues one selected UUID, and purges only completed/dead-lettered rows past a bounded retention age. The local smoke test verifies scheduled receipt delivery, dead-lettering, replay, and retention. AWS Pulumi creates CloudWatch alarms for Lambda failures, throttles, high duration, SQS age, and visible dead-letter messages, with optional SNS actions. NuGet packages and the npm tarball build locally; registry publication remains open until package metadata, license, and release credentials are defined. C# AppHost with Blazor passes 15 browser tests with 3 skipped; C# AppHost with React and TypeScript AppHost with React each pass 16 with 2 skipped. Hosted CI, live alarm/notification tuning, and Cloudflare production monitoring remain open. |
+| 4. Multi-origin deployment | AWS CloudFront maps each API route-manifest origin to the managed C# API or an HTTPS endpoint from `OMNY_API_ORIGINS_JSON`, adding the shared secret to each origin. The TypeScript sample validates that credential and the gateway tenant-domain header. AppHost route declarations are inputs to the same `AddOmnyApplication` integration, which materializes YARP and exports the Pulumi manifest shape. Fixtures verify ordered route origins and patterns match the C# graph, and verify CloudFront maps each API pattern to its named origin. The E2E runner asserts the shared Postgres, migration, local AWS emulator, Cognito bootstrap, C# API, TypeScript API, UI, and gateway resource graph in both AppHosts; the focused Cognito callback browser test passes on both after the Polyglot refactor. The separate-platform-database plus Redis/DynamoDB profile also passes under both AppHosts. Pulumi can create or reuse a Neon project and branch, wait for provisioning, and pass a pooled connection URI to Lambda and event delivery as a secret. External PostgreSQL combinations and live mixed-host/Neon deployment remain open. |
+| 5. Cloudflare and publishing | The Worker drains pending D1 outbox events on a five-minute scheduled trigger, retries bad rows up to five times, and marks exhausted rows dead-lettered. A Wrangler-backed operator CLI lists pending/dead-lettered rows, requeues one selected UUID, and purges only completed/dead-lettered rows past a bounded retention age. The local smoke test verifies scheduled receipt delivery, dead-lettering, replay, and retention. AWS Pulumi creates CloudWatch alarms for Lambda failures, throttles, high duration, SQS age, and visible dead-letter messages, with optional SNS actions. NuGet packages and the npm tarball build locally; registry publication remains open until package metadata, license, and release credentials are defined. C# AppHost with Blazor passes 15 browser tests with 3 skipped; C# AppHost with React and TypeScript AppHost with React each pass 16 with 2 skipped. Hosted sample CI remains open because both AppHost jobs time out with API resources in `FailedToStart`; per-resource Aspire logs are now printed to expose the exception. Live alarm/notification tuning and Cloudflare production monitoring also remain open. |
 
 ## 7. Open Architectural Questions
 

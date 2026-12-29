@@ -15,7 +15,7 @@ internal sealed class LocalEvents(PostgresEvents events, IServiceProvider servic
 }
 
 internal sealed class LocalOutboxPump(PostgresEvents events, IEventTransport transport, Tenant[] databases,
-    FlociOutboxQueue? queue, ILogger<LocalOutboxPump> logger) : BackgroundService
+    LocalSqsOutboxQueue? queue, ILogger<LocalOutboxPump> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

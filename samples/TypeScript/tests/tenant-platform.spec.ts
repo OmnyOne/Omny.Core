@@ -24,7 +24,7 @@ test("YARP uses the nested TypeScript route and C# supplies the tenant profile",
 
 test("owner, tenant admin, and DB role permissions are isolated", async ({ page, request, baseURL }) => {
     const issuer = process.env.OMNY_OIDC_URL;
-    test.skip(!issuer, "Local Floci Cognito configuration is missing.");
+    test.skip(!issuer, "Local Cognito configuration is missing.");
     const alice = await signIn(page, request, "alice", baseURL!, issuer!);
     await page.context().clearCookies();
     const bob = await signIn(page, request, "bob", baseURL!, issuer!);

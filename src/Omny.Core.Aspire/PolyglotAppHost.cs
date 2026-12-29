@@ -25,7 +25,7 @@ public sealed class OmnyApplicationDefinition
 }
 
 [AspireDto]
-public sealed class OmnyFlociExecutableDefinition
+public sealed class AwsBootstrapDefinition
 {
     public string Name { get; init; } = "";
     public string Command { get; init; } = "";
@@ -38,9 +38,9 @@ public sealed class OmnyFlociExecutableDefinition
 }
 
 [AspireDto]
-public sealed class OmnyFlociDefinition
+public sealed class AwsEmulatorDefinition
 {
-    public OmnyFlociExecutableDefinition? Bootstrap { get; init; }
+    public AwsBootstrapDefinition? Bootstrap { get; init; }
 }
 
 [AspireDto]
@@ -51,7 +51,7 @@ public sealed class OmnyAppHostDefinition
     public double TraceSamplingRate { get; init; } = 0.1;
     public PostgresOptions? Postgres { get; init; }
     public CacheOptions? Cache { get; init; }
-    public OmnyFlociDefinition? Floci { get; init; }
+    public AwsEmulatorDefinition? AwsEmulator { get; init; }
     public OmnyApplicationDefinition[] Applications { get; init; } = [];
 }
 
@@ -68,10 +68,8 @@ public static class PolyglotAppHostExtensions
     {
         ArgumentNullException.ThrowIfNull(definition);
         var app = builder.AddOmnyApp();
-        if (definition.Floci is { } floci)
-        {
-            app.WithFlociAws(emulator => AddFlociBootstrap(builder, app, emulator, floci.Bootstrap));
-        }
+        if (definition.AwsEmulator is { } awsEmulator)
+            app.WithLocalAwsServices(awsEmulator.Bootstrap);
         if (definition.Cache is { } cache)
             app.WithCacheOptions(options =>
             {
@@ -116,26 +114,6 @@ public static class PolyglotAppHostExtensions
             gatewayPort = int.TryParse(builder.Configuration["OMNY_GATEWAY_PORT"], out var configuredPort)
                 ? configuredPort : 5080;
         return app.WithGateway(gatewayPort, definition.GatewayName);
-    }
-
-    private static IResourceBuilder<ExecutableResource>? AddFlociBootstrap(
-        IDistributedApplicationBuilder builder, OmnyApp app,
-        IResourceBuilder<FlociAwsContainerResource> floci,
-        OmnyFlociExecutableDefinition? definition)
-    {
-        if (definition is null)
-            return null;
-        var executable = builder.AddExecutable(definition.Name, definition.Command, definition.WorkingDirectory,
-                definition.Arguments)
-            .WithReference(floci)
-            .WithEnvironment("AWS_REGION", definition.Region);
-        foreach (var (name, value) in definition.Environment)
-            executable.WithEnvironment(name, value);
-        foreach (var (name, resourceName) in definition.EnvironmentReferences)
-            executable.WithEnvironment(name, ReferenceExpression.Create($"{app.GetApplicationEndpoint(resourceName)}"));
-        if (definition.EndpointEnvironmentVariable is { Length: > 0 } endpointVariable)
-            executable.WithEnvironment(endpointVariable, ReferenceExpression.Create($"{floci.Resource.PrimaryEndpoint}"));
-        return executable.WaitFor(floci);
     }
 
     private static void Configure(OmnyApplicationDefinition definition, WebApplicationOptions options, OmnyApp app)

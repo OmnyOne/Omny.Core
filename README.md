@@ -15,11 +15,11 @@ npm ci --prefix samples/TypeScript
 OMNY_GATEWAY_PORT=5080 aspire run --apphost samples/AppHost/Omny.Sample.AppHost.csproj
 ```
 
-Open `http://localhost:5080`. Aspire starts PostgreSQL and Floci, runs the SQL migrations, and routes the frontend and the API through `stack-ready`. The sample sends outbox events through Floci SQS. The dashboard lists each resource and its logs. See the [sample AppHost](samples/AppHost/Program.cs).
+Open `http://localhost:5080`. Aspire starts PostgreSQL and a local AWS service emulator, runs the SQL migrations, and routes the frontend and API through `stack-ready`. The sample sends outbox events through SQS. Floci currently provides the local Cognito, SQS, and DynamoDB endpoints. The dashboard lists each resource and its logs. See the [sample AppHost](samples/AppHost/Program.cs).
 
-The AppHost supplies the application list, environment values, and enabled options to `AddOmnyApplication`. That exported C# integration creates the local resources, migrations, references, health checks, telemetry, and YARP gateway. The TypeScript AppHost imports the SDK generated from the same integration project and calls the same method; it does not create a second Postgres, Floci, or YARP graph. See the [C# AppHost](samples/AppHost/Program.cs), [TypeScript AppHost](samples/TypeScriptAppHost/apphost.mts), and [shared composition API](src/Omny.Core.Aspire/PolyglotAppHost.cs).
+The AppHost supplies the application list, environment values, and enabled options to `AddOmnyApplication`. That exported C# integration creates the local resources, migrations, references, health checks, telemetry, and YARP gateway. The TypeScript AppHost imports the SDK generated from the same integration project and calls the same method; it does not create a second Postgres, local AWS-service, or YARP graph. See the [C# AppHost](samples/AppHost/Program.cs), [TypeScript AppHost](samples/TypeScriptAppHost/apphost.mts), and [shared composition API](src/Omny.Core.Aspire/PolyglotAppHost.cs).
 
-Set `OMNY_ENABLE_CACHES=1` to add Redis and expose DynamoDB through Floci. The sample routes `/api/*` to ASP.NET Core and `/api/sample/*` to Node through the Aspire YARP resource. Both expose the C# tenant plugin's profile. Set `OMNY_ENABLE_TYPESCRIPT=0` for a C#-only local API. Use `OMNY_FRONTEND=react` after installing the React sample dependencies to select React.
+Set `OMNY_ENABLE_CACHES=1` to add Redis and expose DynamoDB through the local AWS-service emulator. The sample routes `/api/*` to ASP.NET Core and `/api/sample/*` to Node through the Aspire YARP resource. Both expose the C# tenant plugin's profile. Set `OMNY_ENABLE_TYPESCRIPT=0` for a C#-only local API. Use `OMNY_FRONTEND=react` after installing the React sample dependencies to select React.
 
 The TypeScript AppHost uses the shared Polyglot composition API for the same mixed services and resources:
 
@@ -40,7 +40,7 @@ npx playwright install chromium
 npm test
 ```
 
-The runner starts an Aspire AppHost with its configured local ports, waits for `stack-ready`, discovers the gateway URL, and stops the AppHost on completion. The AppHost starts Floci and bootstraps a local Cognito user pool for Alice and Bob. The browser tests sign in through Cognito authorization code and PKCE. The visit-book sample verifies both the committed visit and its asynchronous outbox receipt.
+The runner starts an Aspire AppHost with its configured local ports, waits for `stack-ready`, discovers the gateway URL, and stops the AppHost on completion. The AppHost starts its local AWS-service emulator and bootstraps a Cognito user pool for Alice and Bob. The browser tests sign in through Cognito authorization code and PKCE. The visit-book sample verifies both the committed visit and its asynchronous outbox receipt.
 
 Set `OMNY_VIDEO=all` to keep all browser recordings or `OMNY_VIDEO=failure` to keep failed recordings. Add `OMNY_DEMO=1` to create the annotated PNG and WebM alongside the test results. See [sample testing and packaging](docs/testing.md).
 
