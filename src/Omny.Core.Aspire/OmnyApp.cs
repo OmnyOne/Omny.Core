@@ -12,6 +12,7 @@ namespace Omny.Core.Aspire;
 public enum TestDbNameApproach { ConfiguredName, Test_Prefix_Then_Per_Run_Guid }
 public enum CacheType { None, DynamoDB, Redis }
 
+[AspireDto]
 public sealed class PostgresOptions
 {
     public string DbName { get; set; } = "app";
@@ -23,6 +24,7 @@ public sealed class PostgresOptions
     public string? ScriptsDirectory { get; set; }
 }
 
+[AspireDto]
 public sealed class CacheOptions
 {
     public CacheType PersistentCache { get; set; }
@@ -46,6 +48,7 @@ public sealed class WebApplicationOptions
 
 public static class OmnyAppExtensions
 {
+    [AspireExportIgnore(Reason = "Polyglot AppHosts use AddOmnyApplication as the shared graph composition entry point.")]
     public static OmnyApp AddOmnyApp(this IDistributedApplicationBuilder builder) => new(builder);
 }
 

@@ -5,6 +5,7 @@
     "Aspire.Hosting.Dotnet": "17.0.2",
     "Aspire.Hosting.PostgreSQL": "17.0.2",
     "Aspire.Hosting.Yarp": "17.0.2",
-    "CommunityToolkit.Aspire.Hosting.Floci": "17.0.0"
+    "CommunityToolkit.Aspire.Hosting.Floci": "17.0.0",
+    "Omny.Core.Aspire": "../../src/Omny.Core.Aspire/Omny.Core.Aspire.csproj"
   }
 }

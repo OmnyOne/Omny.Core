@@ -17,32 +17,11 @@ OMNY_GATEWAY_PORT=5080 aspire run --apphost samples/AppHost/Omny.Sample.AppHost.
 
 Open `http://localhost:5080`. Aspire starts PostgreSQL and Floci, runs the SQL migrations, and routes the frontend and the API through `stack-ready`. The sample sends outbox events through Floci SQS. The dashboard lists each resource and its logs. See the [sample AppHost](samples/AppHost/Program.cs).
 
-```csharp
-var stack = builder.AddOmnyApp()
-    .WithFlociAws()
-    .WithCSharpWebApplication("ui", ["/**"], "../Blazor/Omny.Sample.Blazor.csproj",
-        options => options.IsFrontend = true)
-    .WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"],
-        "../ApiHost/Omny.Sample.ApiHost.csproj")
-    .WithPostgresOptions(options =>
-    {
-        options.DbName = "visits";
-        options.TestDbNameApproach = TestDbNameApproach.Test_Prefix_Then_Per_Run_Guid;
-        options.MigrationProject = "../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj";
-        options.ScriptsDirectory = "../Api/migrations";
-    })
-    .WithCacheOptions(options =>
-    {
-        options.PersistentCache = CacheType.DynamoDB;
-        options.TemporaryCache = CacheType.Redis;
-    });
-
-stack.WithGateway();
-```
+The AppHost supplies the application list, environment values, and enabled options to `AddOmnyApplication`. That exported C# integration creates the local resources, migrations, references, health checks, telemetry, and YARP gateway. The TypeScript AppHost imports the SDK generated from the same integration project and calls the same method; it does not create a second Postgres, Floci, or YARP graph. See the [C# AppHost](samples/AppHost/Program.cs), [TypeScript AppHost](samples/TypeScriptAppHost/apphost.mts), and [shared composition API](src/Omny.Core.Aspire/PolyglotAppHost.cs).
 
 Set `OMNY_ENABLE_CACHES=1` to add Redis and expose DynamoDB through Floci. The sample routes `/api/*` to ASP.NET Core and `/api/sample/*` to Node through the Aspire YARP resource. Both expose the C# tenant plugin's profile. Set `OMNY_ENABLE_TYPESCRIPT=0` for a C#-only local API. Use `OMNY_FRONTEND=react` after installing the React sample dependencies to select React.
 
-The [TypeScript AppHost](samples/TypeScriptAppHost/apphost.mts) composes the same mixed routes:
+The TypeScript AppHost uses the shared Polyglot composition API for the same mixed services and resources:
 
 ```sh
 npm ci --prefix samples/React
