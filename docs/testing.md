@@ -23,6 +23,8 @@ GitHub Actions defines parallel jobs for library checks, PostgreSQL and Floci ev
 
 The deployment suite typechecks Pulumi configuration and tests Cognito pool/client/domain settings, route-origin validation, CloudFront API pattern-to-origin mapping, and the Neon dynamic resource's project/branch lifecycle against mocks. The library job also checks Pages cache headers for uncached roots and immutable fingerprinted assets. These checks do not verify a Neon account or create cloud resources. An AWS account preview is still needed to confirm provider behavior and hosted-domain availability. CloudWatch alarm definitions are typechecked but require a deployed AWS stack to confirm emitted metrics, thresholds, and SNS delivery.
 
+The Blazor and React account controls build successfully. A focused browser rerun with the new control assertions did not reach the Aspire readiness phase in this environment, including a cached `--no-build` attempt. Keep the control assertions in the matrix and rerun them where Aspire can start normally.
+
 ## Build distributable artifacts locally
 
 ```sh

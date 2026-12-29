@@ -6,6 +6,8 @@ test("Cognito PKCE callback establishes and refreshes a server-side browser sess
     test.skip(!issuer, "Local Floci Cognito configuration is missing.");
     const session = await signInWithBff(page, "alice", baseURL!);
     expect(session).toEqual({ status: 200, body: { authenticated: true, userId: process.env.OMNY_COGNITO_ALICE_SUBJECT } });
+    await expect(page.getByRole("link", { name: "Sign out" })).toBeVisible();
+    await expect(page.getByText(`Signed in as ${process.env.OMNY_COGNITO_ALICE_SUBJECT}`)).toBeVisible();
     expect(await context.cookies(baseURL!)).toContainEqual(expect.objectContaining({
         name: "__Host-omny_session", httpOnly: true, secure: true, sameSite: "Strict", path: "/"
     }));
@@ -34,6 +36,8 @@ test("Cognito PKCE callback establishes and refreshes a server-side browser sess
     const gatewayOrigin = new URL(baseURL!).origin;
     await page.goto(new URL("/auth/oidc/logout", gatewayOrigin).href);
     await page.waitForURL(url => url.origin === gatewayOrigin && url.pathname === "/");
+    await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Sign out" })).toHaveCount(0);
     expect(await page.evaluate(async () => (await fetch("/auth/session")).status)).toBe(401);
     expect(await context.cookies(new URL("/auth", baseURL!).href)).not.toContainEqual(expect.objectContaining({
         name: "__Secure-omny_oidc_refresh"

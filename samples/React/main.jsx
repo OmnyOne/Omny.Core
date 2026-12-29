@@ -7,6 +7,7 @@ function App() {
     const [name, setName] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
+    const [session, setSession] = useState(null);
 
     async function load() {
         const response = await fetch("/api/visits");
@@ -14,7 +15,13 @@ function App() {
         setVisits(await response.json());
     }
 
-    useEffect(() => { load().catch(error => setError(error.message)); }, []);
+    useEffect(() => {
+        load().catch(error => setError(error.message));
+        fetch("/auth/session", { credentials: "same-origin" })
+            .then(response => response.ok ? response.json() : null)
+            .then(setSession)
+            .catch(() => setSession(null));
+    }, []);
 
     async function save(event) {
         event.preventDefault();
@@ -34,6 +41,11 @@ function App() {
 
     return <main>
         <h1>Visit book</h1>
+        <nav aria-label="Account">
+            {session?.authenticated
+                ? <><span>Signed in as {session.userId}</span>{" "}<a href="/auth/oidc/logout">Sign out</a></>
+                : <a href="/auth/oidc/login?returnUrl=%2F">Sign in</a>}
+        </nav>
         <form onSubmit={save}>
             <label htmlFor="name">Name</label>{" "}
             <input id="name" value={name} onChange={event => setName(event.target.value)} required maxLength={80} />{" "}

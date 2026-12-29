@@ -6,6 +6,18 @@
 
 <main>
     <h1>Visit book</h1>
+    <nav aria-label="Account">
+        @if (session is { Authenticated: true, UserId: not null })
+        {
+            <span>Signed in as @session.UserId</span>
+            <text> </text>
+            <a href="/auth/oidc/logout">Sign out</a>
+        }
+        else
+        {
+            <a href="/auth/oidc/login?returnUrl=%2F">Sign in</a>
+        }
+    </nav>
     <form @onsubmit="Save" @onsubmit:preventDefault>
         <label for="name">Name</label>
         <input id="name" @bind="name" required maxlength="80" />
@@ -25,11 +37,33 @@
 
 @code {
     private Visit[] visits = [];
+    private BrowserSession? session;
     private string name = "";
     private string? error;
     private bool busy;
 
-    protected override Task OnInitializedAsync() => Load();
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadSession();
+        await Load();
+    }
+
+    private async Task LoadSession()
+    {
+        try
+        {
+            using var response = await Api.GetAsync("auth/session");
+            if (response.IsSuccessStatusCode)
+            {
+                await using var body = await response.Content.ReadAsStreamAsync();
+                session = await JsonSerializer.DeserializeAsync(body, BrowserJson.Default.BrowserSession);
+            }
+        }
+        catch (HttpRequestException)
+        {
+            session = null;
+        }
+    }
 
     private async Task Load()
     {
