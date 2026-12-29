@@ -82,7 +82,12 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         Action<WebApplicationOptions>? configure = null)
     {
         var options = Configure(configure);
-        var app = builder.AddExecutable(name, "npm", ProjectPath(directory), "run", "dev");
+        var app = builder.AddExecutable(name, "npm", ProjectPath(directory), "run", "dev")
+            .WithCertificateTrustConfiguration(context =>
+            {
+                context.EnvironmentVariables["NODE_EXTRA_CA_CERTS"] = context.CertificateBundlePath;
+                return Task.CompletedTask;
+            });
         var endpoint = app.WithHttpEndpoint(name: "http", env: "PORT").GetEndpoint("http");
         AddApplication(name, patterns, options, endpoint, app,
             (database, environment) =>
@@ -329,6 +334,11 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             return null;
         var executable = builder.AddExecutable(definition.Name, definition.Command, definition.WorkingDirectory,
                 definition.Arguments)
+            .WithCertificateTrustConfiguration(context =>
+            {
+                context.EnvironmentVariables["NODE_EXTRA_CA_CERTS"] = context.CertificateBundlePath;
+                return Task.CompletedTask;
+            })
             .WithReference(emulator)
             .WithEnvironment("AWS_REGION", definition.Region);
         foreach (var (name, value) in definition.Environment)

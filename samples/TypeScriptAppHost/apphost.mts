@@ -32,7 +32,6 @@ const applications: OmnyApplicationDefinition[] = [
         environment: {
             OMNY_COGNITO_CONFIG_FILE: cognitoConfig,
             OMNY_OIDC_CALLBACK_URL: oidcCallbackUrl,
-            NODE_USE_SYSTEM_CA: "1",
             OMNY_SQS_LOCAL_QUEUE_NAME: "omny-visits"
         }
     }
@@ -47,8 +46,7 @@ if (process.env.OMNY_ENABLE_TYPESCRIPT !== "0"
         projectPath: "../TypeScript",
         usesPlatformDatabase: process.env.OMNY_PLATFORM_DB_NAME !== undefined,
         environment: {
-            OMNY_COGNITO_CONFIG_FILE: cognitoConfig,
-            NODE_USE_SYSTEM_CA: "1"
+            OMNY_COGNITO_CONFIG_FILE: cognitoConfig
         },
         environmentReferences: { OMNY_TENANT_API: "api" }
     });
@@ -76,8 +74,7 @@ const definition: OmnyAppHostDefinition = {
             endpointEnvironmentVariable: "OMNY_COGNITO_ENDPOINT",
             environment: {
                 OMNY_COGNITO_CONFIG_FILE: cognitoConfig,
-                OMNY_OIDC_CALLBACK_URL: oidcCallbackUrl,
-                NODE_USE_SYSTEM_CA: "1"
+                OMNY_OIDC_CALLBACK_URL: oidcCallbackUrl
             }
         }
     },

@@ -15,8 +15,7 @@ var includeTypeScript = builder.Configuration["OMNY_ENABLE_TYPESCRIPT"] != "0"
 var apiEnvironment = new Dictionary<string, string>
 {
     ["OMNY_COGNITO_CONFIG_FILE"] = cognitoConfig,
-    ["OMNY_OIDC_CALLBACK_URL"] = oidcCallbackUrl,
-    ["NODE_USE_SYSTEM_CA"] = "1"
+    ["OMNY_OIDC_CALLBACK_URL"] = oidcCallbackUrl
 };
 if (builder.ExecutionContext.IsRunMode)
     apiEnvironment["OMNY_SQS_LOCAL_QUEUE_NAME"] = "omny-visits";
@@ -44,8 +43,7 @@ if (includeTypeScript)
         UsesPlatformDatabase = builder.Configuration["OMNY_PLATFORM_DB_NAME"] is not null,
         Environment = new Dictionary<string, string>
         {
-            ["OMNY_COGNITO_CONFIG_FILE"] = cognitoConfig,
-            ["NODE_USE_SYSTEM_CA"] = "1"
+            ["OMNY_COGNITO_CONFIG_FILE"] = cognitoConfig
         },
         EnvironmentReferences = new Dictionary<string, string> { ["OMNY_TENANT_API"] = "api" }
     });
@@ -79,8 +77,7 @@ builder.AddOmnyApplication(new OmnyAppHostDefinition
             Environment = new Dictionary<string, string>
             {
                 ["OMNY_COGNITO_CONFIG_FILE"] = cognitoConfig,
-                ["OMNY_OIDC_CALLBACK_URL"] = oidcCallbackUrl,
-                ["NODE_USE_SYSTEM_CA"] = "1"
+                ["OMNY_OIDC_CALLBACK_URL"] = oidcCallbackUrl
             }
         }
     },
