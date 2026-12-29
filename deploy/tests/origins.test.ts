@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { apiOriginsForRoutes, parseApiOriginEndpoints } from "../origins.ts";
+import { apiOriginsForRoutes, cloudFrontApiRouteTarget, parseApiOriginEndpoints } from "../origins.ts";
 
 test("origin endpoints accept secure origins and optional base paths", () => {
     assert.deepEqual(parseApiOriginEndpoints(JSON.stringify({
@@ -20,4 +20,16 @@ test("route origins resolve to the managed API or configured external endpoints"
     assert.deepEqual(apiOriginsForRoutes(["api", "typescript", "typescript"], "api", endpoints), ["api", "typescript"]);
     assert.throws(() => apiOriginsForRoutes(["api", "typescript"], "api", {}), /typescript/);
     assert.throws(() => apiOriginsForRoutes(["api"], "api", endpoints), /not present/);
+});
+
+test("CloudFront API behaviors preserve route patterns and select each origin", () => {
+    const available = ["api", "typescript"];
+    assert.deepEqual(cloudFrontApiRouteTarget("api", "/api/*", available), {
+        pathPattern: "/api/*", targetOriginId: "omny-api-api"
+    });
+    assert.deepEqual(cloudFrontApiRouteTarget("typescript", "/api/sample/*", available), {
+        pathPattern: "/api/sample/*", targetOriginId: "omny-api-typescript"
+    });
+    assert.throws(() => cloudFrontApiRouteTarget("missing", "/api/*", available), /no configured origin/);
+    assert.throws(() => cloudFrontApiRouteTarget("api", "/**", available), /frontend fallback/);
 });

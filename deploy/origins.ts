@@ -55,6 +55,15 @@ export function apiOriginId(name: string): string {
     return `omny-api-${name}`;
 }
 
+export function cloudFrontApiRouteTarget(origin: string, pattern: string, availableOrigins: string[]):
+    { pathPattern: string; targetOriginId: string } {
+    if (!availableOrigins.includes(origin))
+        throw new Error(`CloudFront route '${pattern}' targets API origin '${origin}', which has no configured origin.`);
+    if (!pattern.startsWith("/") || pattern.startsWith("/**"))
+        throw new Error(`CloudFront API route '${pattern}' must be an API path pattern, not a frontend fallback.`);
+    return { pathPattern: pattern, targetOriginId: apiOriginId(origin) };
+}
+
 function isDnsName(host: string): boolean {
     return host.length <= 253 && host.split(".").every(label => label.length > 0 && label.length <= 63
         && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));

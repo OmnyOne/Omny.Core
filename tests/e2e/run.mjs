@@ -28,6 +28,11 @@ try {
     await run(aspire, ["wait", "stack-ready", "--status", "healthy", "--timeout", "180", "--apphost", apphost]);
     const description = await run(aspire, ["describe", "--format", "Json", "--apphost", apphost], true);
     const resources = JSON.parse(description).resources;
+    const expectedResources = ["postgres", "omny-db", "db-init", "floci", "cognito-setup", "api", "typescript", "ui", "stack-ready"];
+    const availableResources = new Set(resources.map(resource => resource.displayName));
+    const missingResources = expectedResources.filter(name => !availableResources.has(name));
+    if (missingResources.length)
+        throw new Error(`AppHost is missing shared graph resources: ${missingResources.join(", ")}.`);
     const endpoint = name => resources.find(resource => resource.displayName === name)
         ?.urls.find(endpoint => endpoint.name === "http")?.url;
     const url = endpoint("stack-ready");

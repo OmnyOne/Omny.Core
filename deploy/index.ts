@@ -6,7 +6,7 @@ import { addEventDelivery, lambdaLogGroup } from "./events.js";
 import { lambdaAlarms } from "./monitoring.js";
 import { NeonDatabase } from "./neon.js";
 import { addCognitoApplication } from "./cognito.js";
-import { apiOriginId, apiOriginsForRoutes, parseApiOriginEndpoints } from "./origins.js";
+import { apiOriginId, apiOriginsForRoutes, cloudFrontApiRouteTarget, parseApiOriginEndpoints } from "./origins.js";
 
 const config = new pulumi.Config();
 const target = process.env.OMNY_DEPLOY_TARGET ?? "aws";
@@ -182,8 +182,8 @@ function deployAws() {
             cachePolicyId: cachingDisabled
         },
         orderedCacheBehaviors: apiRoutes.map(route => ({
-            pathPattern: route.Pattern,
-            targetOriginId: apiOriginId(route.Origin), viewerProtocolPolicy: "redirect-to-https",
+            ...cloudFrontApiRouteTarget(route.Origin, route.Pattern, originNames),
+            viewerProtocolPolicy: "redirect-to-https",
             allowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"],
             cachedMethods: ["GET", "HEAD"],
             cachePolicyId: cachingDisabled,
