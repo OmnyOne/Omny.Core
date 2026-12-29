@@ -2,6 +2,12 @@
   "name": "@omny/core",
   "version": "0.1.0",
   "private": true,
+  "description": "Portable tenant, browser session, routing, and plugin contracts for Omny.Core.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alamarre/Omny.Core.git",
+    "directory": "src/omny-typescript"
+  },
   "type": "module",
   "types": "./dist/index.d.ts",
   "exports": {
