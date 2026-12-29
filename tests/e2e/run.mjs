@@ -44,7 +44,11 @@ try {
     }
     const description = await run(aspire, ["describe", "--format", "Json", "--apphost", apphost], true);
     const resources = JSON.parse(description).resources;
-    const expectedResources = ["postgres", "omny-db", "db-init", "floci", "cognito-setup", "api", "typescript", "ui", "stack-ready"];
+    const expectedResources = [
+        "postgres", "omny-db", "db-init", "floci", "cognito-setup", "api", "typescript", "ui", "stack-ready",
+        ...(process.env.OMNY_PLATFORM_DB_NAME ? ["omny-platform-db", "platform-db-init"] : []),
+        ...(process.env.OMNY_ENABLE_CACHES === "1" ? ["redis"] : [])
+    ];
     const availableResources = new Set(resources.map(resource => resource.displayName));
     const missingResources = expectedResources.filter(name => !availableResources.has(name));
     if (missingResources.length)

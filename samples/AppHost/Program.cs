@@ -41,6 +41,7 @@ if (includeTypeScript)
         Runtime = OmnyApplicationRuntime.TypeScript,
         Patterns = ["/api/sample", "/api/sample/*", "/typescript/*"],
         ProjectPath = "../TypeScript",
+        UsesPlatformDatabase = builder.Configuration["OMNY_PLATFORM_DB_NAME"] is not null,
         Environment = new Dictionary<string, string>
         {
             ["OMNY_COGNITO_CONFIG_FILE"] = cognitoConfig,

@@ -45,6 +45,7 @@ if (process.env.OMNY_ENABLE_TYPESCRIPT !== "0"
         runtime: OmnyApplicationRuntime.TypeScript,
         patterns: routeDeclarations.filter(route => route.Origin === "typescript").map(route => route.Pattern),
         projectPath: "../TypeScript",
+        usesPlatformDatabase: process.env.OMNY_PLATFORM_DB_NAME !== undefined,
         environment: {
             OMNY_COGNITO_CONFIG_FILE: cognitoConfig,
             NODE_USE_SYSTEM_CA: "1"

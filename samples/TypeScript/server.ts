@@ -41,8 +41,9 @@ function backend(path: string, domain: string, signal: AbortSignal, authorizatio
 const checked = event<{ tenant: string }>("typescript.checked.v1");
 checked.handle(({ tenant }) => console.info("Status requested for", tenant));
 const auth = configuredAuthorization(localCognito, process.env.OMNY_TENANT_OIDC_JSON);
-const cookieRoutes = process.env.OMNY_DATABASE_URL
-    ? sessionRoutes(new BrowserSessions(postgresSessions(process.env.OMNY_DATABASE_URL)), auth)
+const sessionDatabaseUrl = process.env.OMNY_PLATFORM_DATABASE_URL ?? process.env.OMNY_DATABASE_URL;
+const cookieRoutes = sessionDatabaseUrl
+    ? sessionRoutes(new BrowserSessions(postgresSessions(sessionDatabaseUrl)), auth)
     : [];
 const api = createApi(domains, [
     ...cookieRoutes,

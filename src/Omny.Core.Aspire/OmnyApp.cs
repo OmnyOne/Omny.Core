@@ -62,6 +62,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
     private Func<IResourceBuilder<FlociAwsContainerResource>, IResourceBuilder<ExecutableResource>?>? configureFloci;
     private TelemetryOptions telemetry = new();
     private IResourceBuilder<IResourceWithConnectionString>? externalUri;
+    private IResourceBuilder<IResourceWithConnectionString>? platformExternalUri;
 
     public OmnyApp WithCSharpWebApplication(string name, string[] patterns, string projectPath,
         Action<WebApplicationOptions>? configure = null)
@@ -72,7 +73,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             app.WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development");
         var endpoint = app.WithHttpEndpoint(name: "http", env: "ASPNETCORE_HTTP_PORTS").GetEndpoint("http");
         AddApplication(name, patterns, options, endpoint, app,
-            (database, environment) => app.WithReference(database, "omny-db").WithEnvironment(environment, database),
+            (database, environment) => app.WithReference(database, database.Resource.Name).WithEnvironment(environment, database),
             migration => app.WaitForCompletion(migration));
         return this;
     }
@@ -84,13 +85,21 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         var app = builder.AddExecutable(name, "npm", ProjectPath(directory), "run", "dev");
         var endpoint = app.WithHttpEndpoint(name: "http", env: "PORT").GetEndpoint("http");
         AddApplication(name, patterns, options, endpoint, app,
-            (database, _) =>
+            (database, environment) =>
             {
+                var connectionEnvironment = environment == "OMNY_PLATFORM_DATABASE"
+                    ? "OMNY_PLATFORM_DATABASE_URL"
+                    : "OMNY_DATABASE_URL";
                 if (database.Resource is PostgresDatabaseResource managed)
-                    app.WithEnvironment("OMNY_DATABASE_URL", managed.UriExpression);
+                    app.WithEnvironment(connectionEnvironment, managed.UriExpression);
+                else if (environment == "OMNY_PLATFORM_DATABASE")
+                    app.WithEnvironment(connectionEnvironment, platformExternalUri
+                        ?? throw new InvalidOperationException(
+                            "TypeScript with a separate external platform database requires OMNY_POSTGRES_EXTERNAL_URL."));
                 else
-                    app.WithEnvironment("OMNY_DATABASE_URL", externalUri
-                        ?? throw new InvalidOperationException("TypeScript with external PostgreSQL requires OMNY_POSTGRES_EXTERNAL_URL."));
+                    app.WithEnvironment(connectionEnvironment, externalUri
+                        ?? throw new InvalidOperationException(
+                            "TypeScript with external PostgreSQL requires OMNY_POSTGRES_EXTERNAL_URL."));
             },
             migration => app.WaitForCompletion(migration));
         return this;
@@ -214,6 +223,11 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
                     throw new InvalidOperationException("omny-external-url must use the postgres or postgresql scheme.");
                 targetUri.Path = "/" + name;
                 externalUri = SecretConnection("omny-db-uri", targetUri.Uri.AbsoluteUri);
+                if (platformName is not null)
+                {
+                    var platformTargetUri = new UriBuilder(url) { Path = "/" + platformName };
+                    platformExternalUri = SecretConnection("omny-platform-db-uri", platformTargetUri.Uri.AbsoluteUri);
+                }
             }
         }
 
