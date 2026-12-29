@@ -127,10 +127,19 @@ jobs:
         env:
           OMNY_APPHOST: ../../samples/TypeScriptAppHost/apphost.mts
         run: npm test -- --workers=2
+      - name: Collect Aspire logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/aspire-logs"
+          if [ -d "$HOME/.aspire/logs" ]; then
+            cp -R "$HOME/.aspire/logs/." "$RUNNER_TEMP/aspire-logs/"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: playwright-${{ matrix.apphost }}-${{ matrix.frontend }}
-          path: tests/e2e/test-results
+          name: sample-diagnostics-${{ matrix.apphost }}-${{ matrix.frontend }}
+          path: |
+            tests/e2e/test-results
+            ${{ runner.temp }}/aspire-logs
           if-no-files-found: ignore
           retention-days: 7

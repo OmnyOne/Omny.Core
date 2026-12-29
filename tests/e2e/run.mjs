@@ -25,7 +25,23 @@ try {
     if (process.env.OMNY_ASPIRE_NO_BUILD === "1") start.push("--no-build");
     await run(aspire, start);
     started = true;
-    await run(aspire, ["wait", "stack-ready", "--status", "healthy", "--timeout", "180", "--apphost", apphost]);
+    try {
+        await run(aspire, ["wait", "stack-ready", "--status", "healthy", "--timeout", "180", "--apphost", apphost]);
+    } catch (error) {
+        try {
+            const state = JSON.parse(await run(aspire, ["describe", "--format", "Json", "--apphost", apphost], true));
+            const resources = state.resources.map(resource => ({
+                name: resource.displayName,
+                state: resource.state,
+                status: resource.status,
+                health: resource.healthStatus ?? resource.health
+            }));
+            console.error("AppHost resource states at stack-ready timeout:", JSON.stringify(resources));
+        } catch (diagnosticError) {
+            console.error("Could not describe AppHost resources after readiness failed:", diagnosticError);
+        }
+        throw error;
+    }
     const description = await run(aspire, ["describe", "--format", "Json", "--apphost", apphost], true);
     const resources = JSON.parse(description).resources;
     const expectedResources = ["postgres", "omny-db", "db-init", "floci", "cognito-setup", "api", "typescript", "ui", "stack-ready"];

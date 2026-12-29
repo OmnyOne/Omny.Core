@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const state = await mkdtemp(join(tmpdir(), "omny-worker-"));
 const wrangler = process.platform === "win32" ? "node_modules/.bin/wrangler.cmd" : "node_modules/.bin/wrangler";
 const port = process.env.OMNY_WORKER_TEST_PORT ?? "18897";
+const readyTimeoutMs = Number(process.env.OMNY_WORKER_READY_TIMEOUT_MS ?? 180_000);
 const poisonId = "e3b0c442-98fc-1c14-9afb-4c8996fb9242";
 const tool = fileURLToPath(new URL("../tools/outbox.mjs", import.meta.url));
 let worker;
@@ -17,16 +18,20 @@ try {
     worker = spawn(wrangler, ["dev", "--port", port, "--persist-to", state, "--test-scheduled"], { stdio: "inherit" });
     const origin = "http://localhost:" + port;
     let response;
-    for (let attempt = 0; attempt < 60; attempt++) {
-        if (worker.exitCode !== null) throw new Error("Wrangler exited with " + worker.exitCode);
+    let lastStartupError;
+    const readyDeadline = Date.now() + readyTimeoutMs;
+    while (Date.now() < readyDeadline) {
+        if (worker.exitCode !== null || worker.signalCode !== null)
+            throw new Error(`Wrangler exited with ${worker.exitCode ?? worker.signalCode}`);
         try {
             response = await fetch(origin + "/api/tenant", { signal: AbortSignal.timeout(2000) });
             break;
-        } catch {
+        } catch (error) {
+            lastStartupError = error;
             await delay(1000);
         }
     }
-    assert.ok(response, "Worker did not become ready");
+    assert.ok(response, `Worker did not become ready within ${readyTimeoutMs}ms; last connection error: ${lastStartupError?.message ?? "none"}`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal((await response.json()).timeZone, "America/Toronto");
