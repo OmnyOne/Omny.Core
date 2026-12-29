@@ -124,6 +124,7 @@ function deployAws() {
             OMNY_DEFAULT_OIDC_AUDIENCE: cognito.client.id,
             OMNY_OIDC_CLIENT_ID: cognito.client.id,
             OMNY_OIDC_CALLBACK_URL: pulumi.interpolate`https://${domain}/auth/oidc/callback`,
+            OMNY_OIDC_LOGIN_URL: cognito.loginUrl,
             OMNY_OIDC_LOGOUT_URL: pulumi.interpolate`https://${domain}/`,
             OMNY_TENANTS_JSON: tenantConfiguration
         } }

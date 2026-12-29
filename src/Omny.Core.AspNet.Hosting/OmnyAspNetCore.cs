@@ -33,6 +33,7 @@ public static class OmnyAspNetCore
         var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
         var allowLoopback = builder.Environment.IsDevelopment();
         services.AddSingleton(options);
+        services.AddHttpClient("omny-oidc");
         services.TryAddSingleton(_ => JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?? "{}",
             OmnyHostJson.Default.DictionaryStringOmnyTenantSettings)
             ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain."));
@@ -75,12 +76,18 @@ public static class OmnyAspNetCore
         services.TryAddSingleton<ITenantOidcProvider, ConfiguredTenantOidc>();
         services.TryAddSingleton<IBrowserSessionStore>(provider => new PostgresBrowserSessions(provider.GetRequiredService<OmnyConfigurationDatabase>().Sql));
         services.TryAddSingleton<BrowserSessions>();
+        services.TryAddSingleton(provider => new BrowserOidcEndpoints(tenants: provider.GetRequiredService<ITenantDirectory>(),
+            oidc: provider.GetRequiredService<ITenantOidcProvider>(), sessions: provider.GetRequiredService<BrowserSessions>(),
+            authenticateBearer: provider.GetRequiredService<ITenantDirectory>().AuthenticateTenantIdentity(
+                provider.GetRequiredService<ITenantOidcProvider>(), allowLoopback),
+            clients: provider.GetRequiredService<IHttpClientFactory>(), allowLoopbackHttp: allowLoopback));
         services.TryAddSingleton(provider =>
         {
             var tenants = provider.GetRequiredService<ITenantDirectory>();
             var oidc = provider.GetRequiredService<ITenantOidcProvider>();
             return new BrowserSessionEndpoints(tenants, oidc, provider.GetRequiredService<BrowserSessions>(),
-                tenants.AuthenticateTenantIdentity(oidc, allowLoopback), allowLoopback);
+                tenants.AuthenticateTenantIdentity(oidc, allowLoopback),
+                provider.GetRequiredService<BrowserOidcEndpoints>(), allowLoopback);
         });
         services.TryAddSingleton<PostgresEvents>();
         services.TryAddSingleton<OmnyEventHandlers>(_ => (_, _) =>
@@ -117,6 +124,7 @@ public static class OmnyAspNetCore
         var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
         var tenants = services.GetRequiredService<ITenantDirectory>();
         var sessions = services.GetRequiredService<BrowserSessionEndpoints>();
+        var browserOidc = services.GetRequiredService<BrowserOidcEndpoints>();
         if (options.EnableOpenApi ?? app.Environment.IsDevelopment())
             app.MapOpenApi("/api/openapi/{documentName}.json");
         app.UseOmnyRequestIdentity(aws);
@@ -144,6 +152,7 @@ public static class OmnyAspNetCore
             });
         }
         sessions.UseCsrfProtection(app);
+        browserOidc.Map(app);
         app.Use(async (context, next) =>
         {
             var failed = false;
@@ -220,18 +229,27 @@ internal sealed class ConfiguredTenantOidc(Microsoft.Extensions.Configuration.IC
     {
         var section = configuration.GetSection("Omny:Oidc").GetSection(tenant.Id);
         var configured = deployment.Values.Where(candidate => candidate.Id == tenant.Id).ToArray();
-        if (configured.Select(candidate => (candidate.Issuer, candidate.Audience)).Distinct().Skip(1).Any())
+        if (configured.Select(candidate => (candidate.Issuer, candidate.Audience, candidate.ClientId, candidate.CallbackUrl,
+                candidate.LoginUrl, candidate.LogoutUrl, candidate.ClientSecret, candidate.Scopes)).Distinct().Skip(1).Any())
             throw new InvalidOperationException($"Aliases for tenant '{tenant.Id}' must share one OIDC configuration.");
-        return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? configured.FirstOrDefault()?.Issuer
+        var settings = configured.FirstOrDefault();
+        return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? settings?.Issuer
                 ?? configuration["OMNY_DEFAULT_OIDC_ISSUER"], UriKind.Absolute, out var issuer)
-            && (section["Audience"] ?? configured.FirstOrDefault()?.Audience
+            && (section["Audience"] ?? settings?.Audience
                 ?? configuration["OMNY_DEFAULT_OIDC_AUDIENCE"]) is { Length: > 0 } audience
-                ? new TenantOidc(issuer, audience) : null);
+                ? new TenantOidc(issuer, audience,
+                    section["ClientId"] ?? settings?.ClientId ?? configuration["OMNY_OIDC_CLIENT_ID"] ?? audience,
+                    section["CallbackUrl"] ?? settings?.CallbackUrl ?? configuration["OMNY_OIDC_CALLBACK_URL"],
+                    section["LoginUrl"] ?? settings?.LoginUrl ?? configuration["OMNY_OIDC_LOGIN_URL"],
+                    section["LogoutUrl"] ?? settings?.LogoutUrl ?? configuration["OMNY_OIDC_LOGOUT_URL"],
+                    section["ClientSecret"] ?? settings?.ClientSecret ?? configuration["OMNY_OIDC_CLIENT_SECRET"],
+                    section["Scopes"] ?? settings?.Scopes ?? "openid email profile") : null);
     }
 }
 
 public sealed record OmnyTenantSettings(string Id, string? Issuer, string? Audience, string? Type, string? Subtype,
-    string? TimeZone, string? OwnerIssuer, string? OwnerSubject);
+    string? TimeZone, string? OwnerIssuer, string? OwnerSubject, string? ClientId, string? CallbackUrl,
+    string? LoginUrl, string? LogoutUrl, string? ClientSecret, string? Scopes);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Dictionary<string, OmnyTenantSettings>))]

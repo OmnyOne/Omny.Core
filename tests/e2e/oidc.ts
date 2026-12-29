@@ -10,7 +10,6 @@ export async function signIn(page: Page, request: APIRequestContext, username: s
     expect(discovery.issuer).toBe(issuer);
 
     const redirect = new URL("/auth/oidc/callback", gatewayUrl);
-    redirect.hostname = "127.0.0.1";
     const callbackOrigin = redirect.origin;
     await page.route(url => url.origin === callbackOrigin && url.pathname === redirect.pathname,
         route => route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Signed in</title>" }));
@@ -43,4 +42,19 @@ export async function signIn(page: Page, request: APIRequestContext, username: s
     });
     expect(token.ok()).toBeTruthy();
     return (await token.json()).access_token as string;
+}
+
+export async function signInWithBff(page: Page, username: string, gatewayUrl: string) {
+    const gateway = new URL(gatewayUrl);
+    const login = new URL("/auth/oidc/login", gateway);
+    login.searchParams.set("returnUrl", "/");
+    await page.goto(login.href);
+    await page.locator("input[name=username]").fill(username.includes("@") ? username : `${username}@example.test`);
+    await page.locator("input[name=password]").fill("OmnyLocal!2026");
+    await page.getByRole("button", { name: /sign in|login/i }).click();
+    await page.waitForURL(url => url.origin === gateway.origin && url.pathname === "/");
+    return page.evaluate(async () => {
+        const response = await fetch("/auth/session", { credentials: "same-origin" });
+        return { status: response.status, body: response.ok ? await response.json() : null };
+    });
 }

@@ -29,8 +29,8 @@ internal static class SampleConfiguration
     }
 }
 
-internal sealed record LocalCognitoConfiguration(string Issuer, string Audience, string ClientId,
-    string AliceSubject, string BobSubject)
+internal sealed record LocalCognitoConfiguration(string Issuer, string Audience, string ClientId, string LoginUrl,
+    string LogoutUrl, string AliceSubject, string BobSubject)
 {
     public static LocalCognitoConfiguration? Read(string? path) => string.IsNullOrWhiteSpace(path) || !File.Exists(path)
         ? null
@@ -42,7 +42,8 @@ internal sealed record LocalCognitoConfiguration(string Issuer, string Audience,
 internal partial class LocalCognitoJson : JsonSerializerContext;
 
 internal sealed record TenantSettings(string Id, string? Issuer, string? Audience, string? Type, string? Subtype,
-    string? TimeZone, string? OwnerIssuer, string? OwnerSubject);
+    string? TimeZone, string? OwnerIssuer, string? OwnerSubject, string? ClientId, string? CallbackUrl,
+    string? LoginUrl, string? LogoutUrl, string? ClientSecret, string? Scopes);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Dictionary<string, TenantSettings>))]
@@ -57,13 +58,21 @@ internal sealed class ConfiguredOidc(IConfiguration configuration, IEnumerable<T
     {
         if (localCognito is not null && (tenant.Id is "sample" or "sample-alternate" or "all-year")
             && Uri.TryCreate(localCognito.Issuer, UriKind.Absolute, out var local))
-            return ValueTask.FromResult<TenantOidc?>(new(local, localCognito.Audience));
+            return ValueTask.FromResult<TenantOidc?>(new(local, localCognito.Audience, localCognito.ClientId,
+                configuration["OMNY_OIDC_CALLBACK_URL"], localCognito.LoginUrl,
+                configuration["OMNY_OIDC_LOGOUT_URL"] ?? localCognito.LogoutUrl));
         var section = configuration.GetSection("Omny:Oidc").GetSection(tenant.Id);
         var deployment = deploymentTenants.FirstOrDefault(candidate => candidate.Id == tenant.Id);
         return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? deployment?.Issuer
                 ?? configuration["OMNY_DEFAULT_OIDC_ISSUER"], UriKind.Absolute, out var issuer)
             && (section["Audience"] ?? deployment?.Audience ?? configuration["OMNY_DEFAULT_OIDC_AUDIENCE"]) is { Length: > 0 } audience
-                ? new TenantOidc(issuer, audience)
+                ? new TenantOidc(issuer, audience, section["ClientId"] ?? deployment?.ClientId
+                    ?? configuration["OMNY_OIDC_CLIENT_ID"] ?? audience,
+                    section["CallbackUrl"] ?? deployment?.CallbackUrl ?? configuration["OMNY_OIDC_CALLBACK_URL"],
+                    section["LoginUrl"] ?? deployment?.LoginUrl ?? configuration["OMNY_OIDC_LOGIN_URL"],
+                    section["LogoutUrl"] ?? deployment?.LogoutUrl ?? configuration["OMNY_OIDC_LOGOUT_URL"],
+                    section["ClientSecret"] ?? deployment?.ClientSecret ?? configuration["OMNY_OIDC_CLIENT_SECRET"],
+                    section["Scopes"] ?? deployment?.Scopes ?? "openid email profile")
                 : null);
     }
 }

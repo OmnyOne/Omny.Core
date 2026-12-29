@@ -7,10 +7,11 @@ var gatewayPort = int.TryParse(builder.Configuration["OMNY_GATEWAY_PORT"], out v
 var runId = builder.Configuration["OMNY_TEST_RUN_ID"] ?? "local";
 var cognitoConfig = builder.Configuration["OMNY_COGNITO_CONFIG_FILE"]
     ?? Path.Combine(Path.GetTempPath(), $"omny-cognito-{runId}.json");
+var oidcCallbackUrl = $"http://localhost:{gatewayPort.ToString(CultureInfo.InvariantCulture)}/auth/oidc/callback";
 var stack = builder.AddOmnyApp().WithFlociAws(floci => builder.AddExecutable("cognito-setup", "node", "../Cognito", "bootstrap.mjs")
     .WithEnvironment("OMNY_COGNITO_ENDPOINT", ReferenceExpression.Create($"{floci.Resource.PrimaryEndpoint}"))
     .WithEnvironment("OMNY_COGNITO_CONFIG_FILE", cognitoConfig)
-    .WithEnvironment("OMNY_OIDC_CALLBACK_URL", ReferenceExpression.Create($"http://127.0.0.1:{gatewayPort.ToString(CultureInfo.InvariantCulture)}/auth/oidc/callback"))
+    .WithEnvironment("OMNY_OIDC_CALLBACK_URL", oidcCallbackUrl)
     .WithEnvironment("NODE_USE_SYSTEM_CA", "1")
     .WithEnvironment("AWS_REGION", "us-east-1")
     .WaitFor(floci));
@@ -22,6 +23,7 @@ stack.WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"], ".
     {
         options.UsesPlatformDatabase = builder.Configuration["OMNY_PLATFORM_DB_NAME"] is not null;
         options.Environment["OMNY_COGNITO_CONFIG_FILE"] = cognitoConfig;
+        options.Environment["OMNY_OIDC_CALLBACK_URL"] = oidcCallbackUrl;
         options.Environment["NODE_USE_SYSTEM_CA"] = "1";
         if (builder.ExecutionContext.IsRunMode)
             options.Environment["OMNY_SQS_LOCAL_QUEUE_NAME"] = "omny-visits";

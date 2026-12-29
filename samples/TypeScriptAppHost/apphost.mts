@@ -16,6 +16,7 @@ if (!Number.isInteger(gatewayPort) || gatewayPort < 1 || gatewayPort > 65535)
     throw new Error("OMNY_GATEWAY_PORT must be a valid TCP port.");
 const cognitoConfig = process.env.OMNY_COGNITO_CONFIG_FILE
     ?? resolve(tmpdir(), `omny-cognito-${runId ?? "local"}.json`);
+const oidcCallbackUrl = `http://localhost:${gatewayPort}/auth/oidc/callback`;
 const databaseName = runId ? `test_visits_${runId}` : "visits";
 const postgres = await builder.addPostgres("postgres").withImageTag("18.3");
 const database = await postgres.addDatabase("omny-db", { databaseName });
@@ -52,7 +53,7 @@ await floci.withEnvironment("FLOCI_BASE_URL", "https://localhost:4566")
 const cognitoSetup = await builder.addExecutable("cognito-setup", "node", "../Cognito", ["bootstrap.mjs"])
     .withEnvironment("OMNY_COGNITO_ENDPOINT", cognitoEndpoint)
     .withEnvironment("OMNY_COGNITO_CONFIG_FILE", cognitoConfig)
-    .withEnvironment("OMNY_OIDC_CALLBACK_URL", `http://127.0.0.1:${gatewayPort}/auth/oidc/callback`)
+    .withEnvironment("OMNY_OIDC_CALLBACK_URL", oidcCallbackUrl)
     .withEnvironment("NODE_USE_SYSTEM_CA", "1")
     .withEnvironment("AWS_REGION", "us-east-1")
     .waitFor(floci);
@@ -68,6 +69,7 @@ const api = await builder.addDotnetProject("api", "../ApiHost/Omny.Sample.ApiHos
     .withEnvironment("AWS_REGION", "us-east-1")
     .withEnvironment("OMNY_SQS_LOCAL_QUEUE_NAME", "omny-visits")
     .withEnvironment("OMNY_COGNITO_CONFIG_FILE", cognitoConfig)
+    .withEnvironment("OMNY_OIDC_CALLBACK_URL", oidcCallbackUrl)
     .withEnvironment("NODE_USE_SYSTEM_CA", "1")
     .waitForCompletion(cognitoSetup)
     .waitFor(floci)

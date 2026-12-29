@@ -73,6 +73,8 @@ const configuration = {
     clientId: client.ClientId,
     endpoint,
     issuer: discovery.issuer,
+    loginUrl: `${endpointUrl.origin}/cognito-idp`,
+    logoutUrl: new URL("/", callbackUrl).href,
     audience: client.ClientId,
     aliceSubject,
     bobSubject

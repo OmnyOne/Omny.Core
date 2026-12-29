@@ -6,7 +6,8 @@ public sealed record Tenant(string Id)
     public string? Subtype { get; init; }
     public string? TimeZone { get; init; }
 }
-public sealed record TenantOidc(Uri Issuer, string Audience);
+public sealed record TenantOidc(Uri Issuer, string Audience, string? ClientId = null, string? CallbackUrl = null,
+    string? LoginUrl = null, string? LogoutUrl = null, string? ClientSecret = null, string Scopes = "openid email profile");
 
 public interface ITenantDirectory
 {

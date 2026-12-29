@@ -150,7 +150,8 @@ Browser ──▶ Aspire YARP Gateway (`stack-ready`)
 Dependencies:
   • Platform DB & Domain DB (Postgres Container or Neon Branch) ──▶ Migration Runner ──▶ C# & TS APIs
   • C# API Outbox ──▶ Floci SQS ──▶ Local SQS Consumer
-  • Test OIDC ──▶ Browser Login & API Token Validation
+  • Floci Cognito ──▶ Managed Login / PKCE ──▶ ASP.NET Core BFF ──▶ PostgreSQL Session
+  • C# and TypeScript APIs ──▶ Shared OIDC and browser-session contracts
   • OTLP ──▶ Aspire Telemetry Dashboard
 ```
 
@@ -184,7 +185,13 @@ Dependencies:
 
 ### Authentication & Sessions
 
+* Pulumi creates AWS Cognito pool, public PKCE client, and hosted-login resources by default. Both Aspire AppHosts provision Floci Cognito for local managed login.
+
+* ASP.NET Core hosts expose authorization-code/PKCE login and callback routes. The callback validates state, exchanges the code, verifies the access token against the tenant issuer/client, and creates an opaque PostgreSQL session. Provider refresh credentials use an HttpOnly, Secure cookie bound to that session; refresh rotates both credentials and rejects an identity change.
+
 * C# and TypeScript services share trusted OIDC issuers/audiences and an identical Platform DB browser-session schema.
+
+* Hosted logout removes the local session, attempts provider-token revocation, clears cookies, and redirects to Cognito's hosted logout.
 
 * **Cookie Security & CSRF:** Browser sessions rely on secure, domain-bound rotating cookies (`SameSite=Lax`/`Strict` as appropriate). State-mutating requests enforce **strict `Origin` and `Sec-Fetch-Site` header validation** (rejecting cross-site requests without requiring extra CSRF token roundtrips or hidden form fields).
 
@@ -238,7 +245,7 @@ To prevent every new SaaS product from rebuilding standard B2B/B2C infrastructur
 
 * **Polyglot & E2E Suite:** C# and TypeScript Aspire AppHosts, YARP nested routing, shared C#/TS browser sessions and RBAC, Floci Cognito OIDC, and Blazor/React PWA frontends.
 
-* **Recent Verification:** Zero-warning solution build; 14/14 active Playwright E2E tests passing against Aspire (1 intentionally skipped); SharpFlare Worker D1 smoke test passing.
+* **Recent Verification:** API and both AppHost builds pass without warnings. C# AppHost with Blazor passes 15 browser tests with 3 skipped; C# AppHost with React and TypeScript AppHost with React each pass 16 with 2 skipped. All combinations exercise the Floci Cognito BFF callback, provider refresh, application-session rotation, logout, Blazor and React PWA update recovery, and C#/TypeScript session parity. The SharpFlare Worker D1 smoke test passes.
 
 ### Incomplete or Unproven
 
@@ -250,7 +257,7 @@ To prevent every new SaaS product from rebuilding standard B2B/B2C infrastructur
 
 * **SaaS Factory Primitives:** Entitlements/billing, scheduled jobs, notifications, blob storage, audit logs, and self-serve onboarding/invitations are not yet abstracted.
 
-* **Live Cloud & CI Execution:** GitHub-hosted Actions, live AWS + Neon Pulumi deployments (free-tier cost verification), and production OIDC provider sign-in/logout flows have not yet been executed end-to-end.
+* **Live Cloud & CI Execution:** GitHub-hosted Actions and live AWS + Neon Pulumi deployments (including Cognito hosted-domain availability, callback, and free-tier cost verification) have not yet been executed end-to-end.
 
 * **Host Ergonomics & Governance:** TypeScript and `EventHost` still require more boilerplate than ASP.NET Core; DB tenant provisioning/deletion UI, domain ownership verification, and strict `Origin`/`Sec-Fetch-Site` middleware parity across C#/TS remain unbuilt or partially implemented.
 
@@ -372,10 +379,10 @@ All four primitives remain open. No `Omny.Core.SaaS` project, scheduled job cont
 | Item | Progress |
 | --- | --- |
 | 1. API diagnostics | Added `OMNY002` for same-type route collisions, `OMNY003` for blank or duplicate OpenAPI metadata, and `OMNY004` for ASP.NET authorization attributes that bypass the portable endpoint contract. `OMNY001` covers unsupported handlers and parameters. A Roslyn generator fixture verifies each diagnostic and a clean route. |
-| 2. Production auth | Pulumi now provisions a Cognito user pool, public authorization-code app client with PKCE-compatible code flow, and hosted domain by default, and injects the pool issuer and client ID into the managed API. Both Aspire AppHosts bootstrap Floci Cognito and test users; Playwright signs in through managed login and authorization-code PKCE, then exercises token validation and shared C#/TypeScript sessions. Session rotation, exact-origin validation, and cross-runtime issuer/subject revocation pass in both AppHosts. A production C# callback/BFF flow, provider refresh/revocation/logout propagation, live AWS Cognito deployment, and broader claim parity remain open. |
-| 3. Asset caching | The shared Pages headers mark all paths `no-store`, then mark `assets/*` and `tenant-ui/*` immutable. React and tenant modules are fingerprinted. The Blazor Release publish hook verifies the index references existing fingerprinted tenant and bootstrap scripts and rejects any unhashed `_framework` asset. Browser coverage verifies the Blazor tenant module loads at its fingerprinted URL and a newly installed React worker reloads a controlled tab exactly once. Deployed header checks and Blazor stale-tab recovery remain open. |
+| 2. Production auth | Complete locally. Pulumi creates the default AWS Cognito pool, public PKCE client, and hosted-login domain and injects issuer, client, callback, login, and logout settings into Lambda. The ASP.NET Core BFF validates state and access tokens, creates opaque PostgreSQL sessions, refreshes provider credentials, rotates session cookies, and clears local/provider state on logout. Both Aspire AppHosts use Floci Cognito; all three AppHost/frontend browser combinations pass managed login, BFF callback, refresh, logout, and C#/TypeScript session checks. Live AWS hosted-domain/callback verification and hosted CI remain open. |
+| 3. Asset caching | The shared Pages headers mark all paths `no-store`, then mark `assets/*` and `tenant-ui/*` immutable. React and tenant modules are fingerprinted. The Blazor Release publish hook verifies the index references existing fingerprinted tenant and bootstrap scripts and rejects any unhashed `_framework` asset. Browser coverage verifies fingerprinted tenant modules and exactly one reload of controlled tabs after both Blazor and React worker updates. Live Pages and CloudFront header checks remain open. |
 | 4. Multi-origin deployment | AWS CloudFront maps each API route-manifest origin to the managed C# API or an HTTPS endpoint from `OMNY_API_ORIGINS_JSON`, adding the shared secret to each origin. The TypeScript sample validates that credential and the gateway tenant domain. The TypeScript AppHost derives its YARP routes from route declarations and exports the Pulumi manifest shape; a fixture verifies ordered route origins and patterns match the current mixed C# graph. Both C# and TypeScript AppHosts pass the local mixed-stack browser suite. Pulumi can create or reuse a Neon project and branch, wait for provisioning, and pass a pooled connection URI to Lambda and event delivery as a secret. Exact resource-graph parity and live mixed-host/Neon deployment remain open. |
-| 5. Cloudflare and publishing | The Worker drains pending D1 outbox events on a five-minute scheduled trigger, retries bad rows up to five times, and marks exhausted rows dead-lettered. A Wrangler-backed operator CLI lists pending/dead-lettered rows, requeues one selected UUID, and purges only completed/dead-lettered rows past a bounded retention age. The local smoke test verifies scheduled receipt delivery, dead-lettering, replay, and retention. AWS Pulumi now creates CloudWatch alarms for Lambda failures, throttles, high duration, SQS age, and visible dead-letter messages, with optional SNS actions. Both Aspire 17 AppHosts passed the React/C#/TypeScript browser topology with local Floci Cognito; frontend-only and optional demo scenarios are skipped when not applicable. Hosted CI, live alarm/notification tuning, Cloudflare production monitoring, and package publication remain open. |
+| 5. Cloudflare and publishing | The Worker drains pending D1 outbox events on a five-minute scheduled trigger, retries bad rows up to five times, and marks exhausted rows dead-lettered. A Wrangler-backed operator CLI lists pending/dead-lettered rows, requeues one selected UUID, and purges only completed/dead-lettered rows past a bounded retention age. The local smoke test verifies scheduled receipt delivery, dead-lettering, replay, and retention. AWS Pulumi creates CloudWatch alarms for Lambda failures, throttles, high duration, SQS age, and visible dead-letter messages, with optional SNS actions. C# AppHost with Blazor passes 15 browser tests with 3 skipped; C# AppHost with React and TypeScript AppHost with React each pass 16 with 2 skipped. Hosted CI, live alarm/notification tuning, Cloudflare production monitoring, and package publication remain open. |
 
 ## 7. Open Architectural Questions
 

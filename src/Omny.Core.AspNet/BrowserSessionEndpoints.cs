@@ -7,7 +7,8 @@ using Omny.Core.Web;
 namespace Omny.Core.AspNet;
 
 public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOidcProvider oidc,
-    BrowserSessions sessions, ApiTenantAuthentication authenticateBearer, bool allowLoopbackHttp = false)
+    BrowserSessions sessions, ApiTenantAuthentication authenticateBearer, BrowserOidcEndpoints browserOidc,
+    bool allowLoopbackHttp = false)
 {
     public async ValueTask<ApiTenantIdentity?> AuthenticateAsync(ApiRequest request, CancellationToken token)
     {
@@ -75,13 +76,43 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
             return;
         }
         var scope = Scope(tenant, request.Host.Host);
-        if (await AuthenticateCookieAsync(tenant, scope, cookie, token) is null
-            || await sessions.RotateAsync(scope, cookie, token) is not { } rotated)
+        if (await AuthenticateCookieAsync(tenant, scope, cookie, token) is not { } identity)
         {
             context.Response.StatusCode = 401;
             return;
         }
+        var providerRefresh = BrowserOidcEndpoints.TryReadRefreshCookie(request.Headers.Cookie, out var boundSession,
+            out var refreshToken) && boundSession == cookie ? refreshToken : null;
+        if (providerRefresh is not null && await oidc.FindAsync(tenant, token) is { } configuration)
+        {
+            var refreshed = await browserOidc.RefreshProviderTokenAsync(configuration, providerRefresh, token);
+            var accessToken = refreshed?.AccessToken;
+            var refreshedIdentity = accessToken is { Length: > 0 }
+                ? await authenticateBearer(new ApiRequest(request.Host.Host, request.Path, "", "Bearer " + accessToken,
+                    "", new Dictionary<string, string>()), token)
+                : null;
+            if (refreshedIdentity is null || refreshedIdentity.Subject != identity.Subject)
+            {
+                await sessions.RemoveAsync(scope, cookie, token);
+                context.Response.Cookies.Delete(BrowserSessions.CookieName, CookieOptions());
+                BrowserOidcEndpoints.ClearRefreshCookie(context);
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+            providerRefresh = refreshed?.RefreshToken ?? providerRefresh;
+        }
+        if (await sessions.RotateAsync(scope, cookie, token) is not { } rotated)
+        {
+            context.Response.Cookies.Delete(BrowserSessions.CookieName, CookieOptions());
+            BrowserOidcEndpoints.ClearRefreshCookie(context);
+            context.Response.StatusCode = 401;
+            return;
+        }
         SetCookie(context, rotated);
+        if (providerRefresh is not null)
+            BrowserOidcEndpoints.SetRefreshCookie(context, rotated, providerRefresh);
+        else
+            BrowserOidcEndpoints.ClearRefreshCookie(context);
     }
 
     private async Task Remove(HttpContext context)
@@ -92,8 +123,14 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
         var token = context.RequestAborted;
         if (BrowserSessions.ReadCookie(request.Headers.Cookie) is { } cookie
             && await tenants.FindAsync(request.Host.Host, token) is { } tenant)
+        {
+            if (BrowserOidcEndpoints.TryReadRefreshCookie(request.Headers.Cookie, out var boundSession, out var refreshToken)
+                && boundSession == cookie && await oidc.FindAsync(tenant, token) is { } configuration)
+                await RevokeProviderTokenAsync(configuration, refreshToken, token);
             await sessions.RemoveAsync(Scope(tenant, request.Host.Host), cookie, token);
+        }
         context.Response.Cookies.Delete(BrowserSessions.CookieName, CookieOptions());
+        BrowserOidcEndpoints.ClearRefreshCookie(context);
         context.Response.StatusCode = 204;
     }
 
@@ -111,7 +148,11 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
             return;
         }
         await sessions.RevokeAsync(Scope(tenant, request.Host.Host), identity.Subject, token);
+        if (BrowserOidcEndpoints.TryReadRefreshCookie(request.Headers.Cookie, out var boundSession, out var refreshToken)
+            && boundSession == cookie && await oidc.FindAsync(tenant, token) is { } configuration)
+            await RevokeProviderTokenAsync(configuration, refreshToken, token);
         context.Response.Cookies.Delete(BrowserSessions.CookieName, CookieOptions());
+        BrowserOidcEndpoints.ClearRefreshCookie(context);
         context.Response.StatusCode = 204;
     }
 
@@ -144,6 +185,13 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
     }
 
     private static SessionScope Scope(Tenant tenant, string domain) => new(tenant.Id, TenantDirectory.Normalize(domain));
+
+    private async ValueTask RevokeProviderTokenAsync(TenantOidc configuration, string refreshToken, CancellationToken token)
+    {
+        try { await browserOidc.RevokeProviderTokenAsync(configuration, refreshToken, token); }
+        catch (HttpRequestException) { }
+        catch (TaskCanceledException) { }
+    }
 
     private static CookieOptions CookieOptions() => new()
     {

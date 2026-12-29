@@ -9,7 +9,8 @@ internal static class SampleTenantPlugin
         {
             foreach (var tenant in configured.Values.GroupBy(item => item.Id, StringComparer.Ordinal))
             {
-                if (tenant.Select(item => (item.Issuer, item.Audience)).Distinct().Skip(1).Any())
+                if (tenant.Select(item => (item.Issuer, item.Audience, item.ClientId, item.CallbackUrl, item.LoginUrl,
+                        item.LogoutUrl, item.ClientSecret, item.Scopes)).Distinct().Skip(1).Any())
                     throw new InvalidOperationException($"Aliases for tenant '{tenant.Key}' must share one OIDC configuration.");
             }
             var profiles = configured.Values.Select(item => new Tenant(item.Id)
