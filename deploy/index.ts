@@ -5,6 +5,7 @@ import * as pulumi from "@pulumi/pulumi";
 import { addEventDelivery, lambdaLogGroup } from "./events.js";
 import { lambdaAlarms } from "./monitoring.js";
 import { NeonDatabase } from "./neon.js";
+import { addCognitoApplication } from "./cognito.js";
 import { apiOriginId, apiOriginsForRoutes, parseApiOriginEndpoints } from "./origins.js";
 
 const config = new pulumi.Config();
@@ -26,17 +27,26 @@ const accountId = required("CLOUDFLARE_ACCOUNT_ID");
 const pagesName = required("OMNY_PAGES_PROJECT");
 const pages = new cloudflare.PagesProject("ui", { accountId, name: pagesName, productionBranch: "main" });
 const pagesDomain = pages.name.apply(name => `${name}.pages.dev`);
+const publicDomain = required("OMNY_PUBLIC_DOMAIN");
+const stack = pulumi.getStack();
+const cognitoPrefix = config.get("cognitoDomainPrefix") ??
+    `${pagesName}-${stack}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63).replace(/-+$/g, "");
+const cognito = addCognitoApplication(publicDomain, cognitoPrefix, stack);
 const cloud = target === "aws" ? deployAws() : deployCloudflare();
 export const entrypoint = cloud.entrypoint;
 export const databaseId = cloud.databaseId;
 export const dnsTarget = cloud.target;
 export const pagesProject = pages.name;
+export const cognitoUserPoolId = cognito.pool.id;
+export const cognitoClientId = cognito.client.id;
+export const cognitoIssuer = cognito.issuer;
+export const cognitoLoginUrl = cognito.loginUrl;
 export const neonProjectId = "neonProjectId" in cloud ? cloud.neonProjectId : undefined;
 export const neonBranchId = "neonBranchId" in cloud ? cloud.neonBranchId : undefined;
 export const alarmNames = "alarmNames" in cloud ? cloud.alarmNames : [];
 
 function deployAws() {
-    const domain = required("OMNY_PUBLIC_DOMAIN");
+    const domain = publicDomain;
     const certificate = required("OMNY_ACM_CERTIFICATE_ARN");
     const adapter = required("OMNY_LAMBDA_ADAPTER_LAYER_ARN");
     const artifact = required("OMNY_LAMBDA_ZIP");
@@ -110,6 +120,11 @@ function deployAws() {
             ...telemetry.variables,
             OTEL_SERVICE_NAME: "omny-api",
             OMNY_ORIGIN_SECRET: originSecret,
+            OMNY_DEFAULT_OIDC_ISSUER: cognito.issuer,
+            OMNY_DEFAULT_OIDC_AUDIENCE: cognito.client.id,
+            OMNY_OIDC_CLIENT_ID: cognito.client.id,
+            OMNY_OIDC_CALLBACK_URL: pulumi.interpolate`https://${domain}/auth/oidc/callback`,
+            OMNY_OIDC_LOGOUT_URL: pulumi.interpolate`https://${domain}/`,
             OMNY_TENANTS_JSON: tenantConfiguration
         } }
     }, { dependsOn: [executionPolicy, outbox.apiSend, tracePolicy] });
@@ -208,7 +223,7 @@ function provisionNeonDatabase() {
 
 function deployCloudflare() {
     const database = new cloudflare.D1Database("db", { accountId, name: required("OMNY_D1_DATABASE") });
-    const domain = required("OMNY_PUBLIC_DOMAIN");
+    const domain = publicDomain;
     const zoneId = required("CLOUDFLARE_ZONE_ID");
     const dns = new cloudflare.DnsRecord("ui-dns", {
         zoneId, name: domain, type: "CNAME", content: pagesDomain, proxied: true, ttl: 1

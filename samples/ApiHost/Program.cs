@@ -24,8 +24,6 @@ TenantProfileEndpoints.Map(endpoints, tenants, TenantFeatures.Frontend());
 var access = services.GetRequiredService<TenantAccess>();
 endpoints.MapTenantPermission(tenants, access, "/api/access/courts", Omny.Core.Web.HttpMethod.Get, "courts.manage", AccessGranted);
 endpoints.MapTenantPermission(tenants, access, "/api/access/season", Omny.Core.Web.HttpMethod.Get, "season.configure", AccessGranted);
-if (app.Environment.IsDevelopment() && app.Configuration["OMNY_TEST_OIDC_ISSUER"] is not null)
-    app.MapGet("/auth/test-callback", (RequestDelegate)(context => context.Response.WriteAsync("Test sign-in complete.")));
 await app.RunAsync();
 
 static ValueTask<ApiResponse> AccessGranted(ApiRequest request, CancellationToken token) =>

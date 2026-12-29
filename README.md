@@ -54,7 +54,6 @@ OMNY_FRONTEND=react OMNY_GATEWAY_PORT=5080 aspire run --apphost samples/TypeScri
 ```sh
 dotnet build src/Omny.Core.slnx
 dotnet run --project tests/Omny.Core.Routing.Tests --no-build
-npm ci --prefix samples/TestOidc
 npm ci --prefix samples/TypeScript
 cd tests/e2e
 npm ci
@@ -62,7 +61,7 @@ npx playwright install chromium
 npm test
 ```
 
-The runner starts an isolated Aspire AppHost, waits for `stack-ready`, discovers the assigned URL, and stops the AppHost on completion. The local OIDC fixture signs in Alice and Bob with authorization code and PKCE. The visit-book sample verifies both the committed visit and its asynchronous outbox receipt.
+The runner starts an Aspire AppHost with its configured local ports, waits for `stack-ready`, discovers the gateway URL, and stops the AppHost on completion. The AppHost starts Floci and bootstraps a local Cognito user pool for Alice and Bob. The browser tests sign in through Cognito authorization code and PKCE. The visit-book sample verifies both the committed visit and its asynchronous outbox receipt.
 
 Set `OMNY_VIDEO=all` to keep all browser recordings or `OMNY_VIDEO=failure` to keep failed recordings. Add `OMNY_DEMO=1` to create the annotated PNG and WebM alongside the test results. See [sample testing and packaging](docs/testing.md).
 

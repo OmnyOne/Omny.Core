@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { writeFileSync } from "node:fs";
 import { createBuilder, OtlpProtocol } from "./.aspire/modules/aspire.mjs";
 import { deploymentManifest, orderedRoutes, routeDeclarations, toYarpPattern } from "./routes.mts";
@@ -10,6 +11,11 @@ if (!Number.isFinite(sampling) || sampling < 0 || sampling > 1)
     throw new Error("OMNY_TRACE_SAMPLING_RATE must be between 0 and 1.");
 const runId = process.env.OMNY_TEST_RUN_ID?.replaceAll("-", "");
 if (runId && !/^[a-f0-9]{32}$/i.test(runId)) throw new Error("OMNY_TEST_RUN_ID must be a UUID");
+const gatewayPort = Number(process.env.OMNY_GATEWAY_PORT ?? "5080");
+if (!Number.isInteger(gatewayPort) || gatewayPort < 1 || gatewayPort > 65535)
+    throw new Error("OMNY_GATEWAY_PORT must be a valid TCP port.");
+const cognitoConfig = process.env.OMNY_COGNITO_CONFIG_FILE
+    ?? resolve(tmpdir(), `omny-cognito-${runId ?? "local"}.json`);
 const databaseName = runId ? `test_visits_${runId}` : "visits";
 const postgres = await builder.addPostgres("postgres").withImageTag("18.3");
 const database = await postgres.addDatabase("omny-db", { databaseName });
@@ -37,8 +43,19 @@ const platformMigrations = platformDatabase
         .withEnvironment("OMNY_DATABASE", platformDatabase)
         .waitFor(platformDatabase)
     : undefined;
-const floci = await builder.addContainer("floci", "floci/floci").withImageTag("2.7.0")
-    .withHttpEndpoint({ targetPort: 4566 });
+const floci = await builder.addFlociAws("floci", { port: 4566, defaultRegion: "us-east-1" }).withImageTag("2.7.0");
+await (floci as unknown as { withHttpsDeveloperCertificate(): PromiseLike<unknown> }).withHttpsDeveloperCertificate();
+await floci.withHostPort({ port: 4566 });
+const cognitoEndpoint = floci.getEndpoint("aws");
+await floci.withEnvironment("FLOCI_BASE_URL", "https://localhost:4566")
+    .withEnvironment("FLOCI_HOSTNAME", "localhost")
+const cognitoSetup = await builder.addExecutable("cognito-setup", "node", "../Cognito", ["bootstrap.mjs"])
+    .withEnvironment("OMNY_COGNITO_ENDPOINT", cognitoEndpoint)
+    .withEnvironment("OMNY_COGNITO_CONFIG_FILE", cognitoConfig)
+    .withEnvironment("OMNY_OIDC_CALLBACK_URL", `http://127.0.0.1:${gatewayPort}/auth/oidc/callback`)
+    .withEnvironment("NODE_USE_SYSTEM_CA", "1")
+    .withEnvironment("AWS_REGION", "us-east-1")
+    .waitFor(floci);
 
 const api = await builder.addDotnetProject("api", "../ApiHost/Omny.Sample.ApiHost.csproj", { excludeLaunchProfile: true })
     .withHttpEndpoint({ env: "ASPNETCORE_HTTP_PORTS" })
@@ -47,9 +64,12 @@ const api = await builder.addDotnetProject("api", "../ApiHost/Omny.Sample.ApiHos
     .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf })
     .withEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
     .withEnvironment("OMNY_DATABASE", database)
-    .withEnvironment("AWS_ENDPOINT_URL", floci.getEndpoint("http"))
+    .withEnvironment("AWS_ENDPOINT_URL", floci.getEndpoint("aws"))
     .withEnvironment("AWS_REGION", "us-east-1")
     .withEnvironment("OMNY_SQS_LOCAL_QUEUE_NAME", "omny-visits")
+    .withEnvironment("OMNY_COGNITO_CONFIG_FILE", cognitoConfig)
+    .withEnvironment("NODE_USE_SYSTEM_CA", "1")
+    .waitForCompletion(cognitoSetup)
     .waitFor(floci)
     .waitForCompletion(migrations);
 if (platformDatabase && platformMigrations)
@@ -61,22 +81,15 @@ const typescript = await builder.addExecutable("typescript", "npm", "../TypeScri
     .withOtlpExporter({ protocol: OtlpProtocol.HttpProtobuf })
     .withEnvironment("OMNY_DATABASE_URL", await database.uriExpression())
     .withEnvironment("OMNY_TENANT_API", api.getEndpoint("http"))
+    .withEnvironment("OMNY_COGNITO_CONFIG_FILE", cognitoConfig)
+    .withEnvironment("NODE_USE_SYSTEM_CA", "1")
+    .waitForCompletion(cognitoSetup)
     .waitFor(api);
 const ui = process.env.OMNY_FRONTEND === "react"
     ? await builder.addExecutable("ui", "npm", "../React", ["run", "dev"])
         .withHttpEndpoint({ env: "PORT" }).withHttpHealthCheck({ path: "/" })
     : await builder.addDotnetProject("ui", "../Blazor/Omny.Sample.Blazor.csproj", { excludeLaunchProfile: true })
         .withHttpEndpoint({ env: "ASPNETCORE_HTTP_PORTS" }).withHttpHealthCheck({ path: "/" });
-
-if (process.env.OMNY_ENABLE_TEST_OIDC === "1") {
-    const oidc = await builder.addExecutable("test-oidc", "npm", "../TestOidc", ["run", "dev"])
-        .withHttpEndpoint({ env: "PORT" })
-        .withHttpHealthCheck({ path: "/.well-known/openid-configuration" });
-    const issuer = oidc.getEndpoint("http");
-    await oidc.withEnvironment("OMNY_TEST_OIDC_ISSUER", issuer);
-    await api.withEnvironment("OMNY_TEST_OIDC_ISSUER", issuer).waitFor(oidc);
-    await typescript.withEnvironment("OMNY_TEST_OIDC_ISSUER", issuer);
-}
 
 const gateway = await builder.addYarp("stack-ready").withExternalHttpEndpoints()
     .withConfiguration(async proxy => {
@@ -91,8 +104,7 @@ const gateway = await builder.addYarp("stack-ready").withExternalHttpEndpoints()
     })
     .withHttpHealthCheck({ path: "/_omny/ready" })
     .waitFor(api).waitFor(typescript).waitFor(ui);
-if (process.env.OMNY_GATEWAY_PORT)
-    await gateway.withHostPort({ port: Number(process.env.OMNY_GATEWAY_PORT) });
+await gateway.withHostPort({ port: gatewayPort });
 
 if (process.env.OMNY_ROUTE_MANIFEST) {
     const outputPath = resolve(dirname(fileURLToPath(import.meta.url)), process.env.OMNY_ROUTE_MANIFEST);

@@ -3,7 +3,7 @@ using Omny.Core.Tenancy;
 internal static class SampleTenantPlugin
 {
     public static TenantDefinitions Create(IReadOnlyDictionary<string, TenantSettings> configured, bool development,
-        string? testIssuer)
+        string? localIssuer, string? localAliceSubject, string? localBobSubject)
     {
         if (configured.Count > 0 || !development)
         {
@@ -26,21 +26,23 @@ internal static class SampleTenantPlugin
             }));
         }
 
-        var issuerForSample = testIssuer ?? "https://example.test";
+        var issuerForSample = localIssuer ?? "https://example.test";
+        var aliceSubject = localAliceSubject ?? "alice";
+        var bobSubject = localBobSubject ?? "bob";
         return new([
             new("sample") { Type = "tennis", Subtype = "seasonal", TimeZone = "America/Toronto" },
             new("sample-alternate") { Type = "tennis", Subtype = "seasonal", TimeZone = "America/Vancouver" },
             new("all-year") { Type = "tennis", Subtype = "all-year", TimeZone = "America/Phoenix" }
         ], [
-            new("localhost", "sample", new(issuerForSample, "alice")),
-            new("club.example.test", "sample", new(issuerForSample, "bob")),
+            new("localhost", "sample", new(issuerForSample, aliceSubject)),
+            new("club.example.test", "sample", new(issuerForSample, bobSubject)),
             new("127.0.0.1", "sample-alternate", new(issuerForSample, "local-owner")),
-            new("all-year.example.test", "all-year", new(issuerForSample, "alice"))
+            new("all-year.example.test", "all-year", new(issuerForSample, aliceSubject))
         ]);
     }
 
-    public static TenantRoleAssignments Roles(string? testIssuer) => new(testIssuer is null ? [] : [
-        new("sample", new(testIssuer, "bob"), ["scheduler"]),
-        new("sample-alternate", new(testIssuer, "bob"), [TenantAccess.AdminRole])
+    public static TenantRoleAssignments Roles(string? localIssuer, string? localBobSubject) => new(localIssuer is null ? [] : [
+        new("sample", new(localIssuer, localBobSubject ?? "bob"), ["scheduler"]),
+        new("sample-alternate", new(localIssuer, localBobSubject ?? "bob"), [TenantAccess.AdminRole])
     ]);
 }

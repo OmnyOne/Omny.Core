@@ -56,6 +56,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
     private PostgresOptions? postgres;
     private CacheOptions? cache;
     private bool emulateAws;
+    private Func<IResourceBuilder<FlociAwsContainerResource>, IResourceBuilder<ExecutableResource>?>? configureFloci;
     private TelemetryOptions telemetry = new();
     private IResourceBuilder<IResourceWithConnectionString>? externalUri;
 
@@ -106,9 +107,11 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         return this;
     }
 
-    public OmnyApp WithFlociAws()
+    public OmnyApp WithFlociAws(
+        Func<IResourceBuilder<FlociAwsContainerResource>, IResourceBuilder<ExecutableResource>?>? configure = null)
     {
         emulateAws = true;
+        configureFloci = configure;
         return this;
     }
 
@@ -283,11 +286,20 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         var usesDynamo = enabled.Contains(CacheType.DynamoDB);
         if (builder.ExecutionContext.IsRunMode && (emulateAws || usesDynamo))
         {
-            var floci = builder.AddFlociAws("floci", defaultRegion: FlociRegion).WithImageTag("2.7.0");
+#pragma warning disable ASPIRECERTIFICATES001
+            var floci = builder.AddFlociAws("floci", port: 4566, defaultRegion: FlociRegion).WithImageTag("2.7.0")
+                .WithHttpsDeveloperCertificate()
+                .WithHostPort(4566);
+#pragma warning restore ASPIRECERTIFICATES001
+            floci.WithEnvironment("FLOCI_BASE_URL", "https://localhost:4566")
+                .WithEnvironment("FLOCI_HOSTNAME", "localhost");
+            var completionDependency = configureFloci?.Invoke(floci);
             gateway.WaitFor(floci);
             foreach (var app in serverApps)
             {
                 app.ConnectAws(floci);
+                if (completionDependency is not null)
+                    app.WaitForCompletion(completionDependency);
                 if (usesDynamo)
                     app.SetEnvironment("OMNY_DYNAMODB_ENDPOINT", ReferenceExpression.Create($"{floci.Resource.PrimaryEndpoint}"));
             }
@@ -329,6 +341,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             (key, value) => resource.WithEnvironment(key, value),
             emulator => resource.WithReference(emulator).WithEnvironment("AWS_REGION", FlociRegion)
                 .WaitFor(emulator),
+            prerequisite => resource.WaitForCompletion(prerequisite),
             sampling => resource.WithEnvironment("OMNY_TRACE_SAMPLING_RATE", sampling)
                 .WithEnvironment("OTEL_SERVICE_NAME", name)
                 .WithOtlpExporterIfEndpointAvailable(OtlpProtocol.HttpProtobuf)));
@@ -352,7 +365,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
     private sealed record Application(string Name, string[] Patterns, bool IsFrontend, bool UsesPlatformDatabase, string HealthPath, EndpointReference Endpoint,
         Action<IResourceBuilder<YarpResource>> AddGatewayWait, Action<IResourceBuilder<IResourceWithConnectionString>, string> Connect,
         Action<IResourceBuilder<DotnetProjectResource>> WaitForMigration, Action<string, ReferenceExpression> SetEnvironment,
-        Action<IResourceBuilder<FlociAwsContainerResource>> ConnectAws, Action<string> ConfigureTracing);
+        Action<IResourceBuilder<FlociAwsContainerResource>> ConnectAws,
+        Action<IResourceBuilder<ExecutableResource>> WaitForCompletion, Action<string> ConfigureTracing);
 
     private sealed record DeploymentManifest(Route[] Routes, double TraceSamplingRate);
 

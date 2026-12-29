@@ -3,15 +3,17 @@ using Aspire.Hosting.ApplicationModel;
 using System.Globalization;
 
 var builder = DistributedApplication.CreateBuilder(args);
-IResourceBuilder<ExecutableResource>? oidc = null;
-if (builder.Configuration["OMNY_ENABLE_TEST_OIDC"] == "1")
-{
-    oidc = builder.AddExecutable("test-oidc", "npm", "../TestOidc", "run", "dev")
-        .WithHttpEndpoint(name: "http", env: "PORT")
-        .WithHttpHealthCheck("/.well-known/openid-configuration", endpointName: "http");
-    oidc.WithEnvironment("OMNY_TEST_OIDC_ISSUER", oidc.GetEndpoint("http"));
-}
-var stack = builder.AddOmnyApp().WithFlociAws();
+var gatewayPort = int.TryParse(builder.Configuration["OMNY_GATEWAY_PORT"], out var configuredPort) ? configuredPort : 5080;
+var runId = builder.Configuration["OMNY_TEST_RUN_ID"] ?? "local";
+var cognitoConfig = builder.Configuration["OMNY_COGNITO_CONFIG_FILE"]
+    ?? Path.Combine(Path.GetTempPath(), $"omny-cognito-{runId}.json");
+var stack = builder.AddOmnyApp().WithFlociAws(floci => builder.AddExecutable("cognito-setup", "node", "../Cognito", "bootstrap.mjs")
+    .WithEnvironment("OMNY_COGNITO_ENDPOINT", ReferenceExpression.Create($"{floci.Resource.PrimaryEndpoint}"))
+    .WithEnvironment("OMNY_COGNITO_CONFIG_FILE", cognitoConfig)
+    .WithEnvironment("OMNY_OIDC_CALLBACK_URL", ReferenceExpression.Create($"http://127.0.0.1:{gatewayPort.ToString(CultureInfo.InvariantCulture)}/auth/oidc/callback"))
+    .WithEnvironment("NODE_USE_SYSTEM_CA", "1")
+    .WithEnvironment("AWS_REGION", "us-east-1")
+    .WaitFor(floci));
 if (builder.Configuration["OMNY_FRONTEND"] == "react")
     stack.WithTypeScriptWebApplication("ui", ["/**"], "../React", options => options.IsFrontend = true);
 else
@@ -19,8 +21,8 @@ else
 stack.WithCSharpWebApplication("api", ["/api", "/api/*", "/auth", "/auth/*"], "../ApiHost/Omny.Sample.ApiHost.csproj", options =>
     {
         options.UsesPlatformDatabase = builder.Configuration["OMNY_PLATFORM_DB_NAME"] is not null;
-        if (oidc is not null)
-            options.EnvironmentReferences["OMNY_TEST_OIDC_ISSUER"] = ReferenceExpression.Create($"{oidc.GetEndpoint("http")}");
+        options.Environment["OMNY_COGNITO_CONFIG_FILE"] = cognitoConfig;
+        options.Environment["NODE_USE_SYSTEM_CA"] = "1";
         if (builder.ExecutionContext.IsRunMode)
             options.Environment["OMNY_SQS_LOCAL_QUEUE_NAME"] = "omny-visits";
     })
@@ -53,12 +55,10 @@ if (builder.Configuration["OMNY_ENABLE_TYPESCRIPT"] != "0"
     {
         var tenantApi = stack.GetApplicationEndpoint("api");
         options.EnvironmentReferences["OMNY_TENANT_API"] = ReferenceExpression.Create($"{tenantApi}");
-        if (oidc is not null)
-            options.EnvironmentReferences["OMNY_TEST_OIDC_ISSUER"] = ReferenceExpression.Create($"{oidc.GetEndpoint("http")}");
+        options.Environment["OMNY_COGNITO_CONFIG_FILE"] = cognitoConfig;
+        options.Environment["NODE_USE_SYSTEM_CA"] = "1";
     });
 
-var gateway = stack.WithGateway(int.TryParse(builder.Configuration["OMNY_GATEWAY_PORT"], out var port) ? port : null);
-if (oidc is not null)
-    gateway.WaitFor(oidc);
+var gateway = stack.WithGateway(gatewayPort);
 if (builder.Configuration["OMNY_EXPORT_ROUTES_ONLY"] != "1")
     builder.Build().Run();

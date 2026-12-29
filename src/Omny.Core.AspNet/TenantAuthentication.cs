@@ -58,8 +58,7 @@ public static class TenantAuthentication
                 var result = await tokenHandler.ValidateTokenAsync(header.Parameter, new TokenValidationParameters
                 {
                     ValidIssuer = issuer,
-                    ValidAudience = oidc.Audience,
-                    IgnoreTrailingSlashWhenValidatingAudience = false,
+                    ValidateAudience = false,
                     ClockSkew = TimeSpan.Zero,
                     IssuerSigningKeys = metadata.SigningKeys,
                     RequireSignedTokens = true,
@@ -69,8 +68,16 @@ public static class TenantAuthentication
                 if (result.Exception is SecurityTokenSignatureKeyNotFoundException)
                     manager.RequestRefresh();
 
-                return result.IsValid && result.SecurityToken is JsonWebToken token && token.Subject.Length > 0
-                    ? new ApiTenantIdentity(tenant, new TenantSubject(issuer, token.Subject)) : null;
+                if (!result.IsValid || result.SecurityToken is not JsonWebToken token || token.Subject.Length == 0)
+                    return null;
+                var tokenUse = token.Claims.FirstOrDefault(claim => claim.Type == "token_use")?.Value;
+                var audienceMatches = token.Audiences.Contains(oidc.Audience, StringComparer.Ordinal);
+                if (tokenUse is not null)
+                {
+                    var clientId = token.Claims.FirstOrDefault(claim => claim.Type == "client_id")?.Value;
+                    audienceMatches = tokenUse == "access" && clientId == oidc.Audience;
+                }
+                return audienceMatches ? new ApiTenantIdentity(tenant, new TenantSubject(issuer, token.Subject)) : null;
             }
             catch (InvalidOperationException)
             {

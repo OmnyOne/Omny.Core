@@ -15,5 +15,5 @@ test("TypeScript validates an OIDC token issued for Bob", async ({ page, request
     const token = await signIn(page, request, "bob", baseURL!, issuer!);
     const response = await request.get("/typescript/session", { headers: { Authorization: `Bearer ${token}` } });
     expect(response.ok()).toBeTruthy();
-    expect(await response.json()).toEqual({ userId: "bob" });
+    expect(await response.json()).toEqual({ userId: process.env.OMNY_COGNITO_BOB_SUBJECT });
 });

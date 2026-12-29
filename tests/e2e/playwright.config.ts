@@ -6,7 +6,7 @@ if (!["all", "failure", "off"].includes(requested))
 const video = requested === "all" ? "on" : requested === "failure" ? "retain-on-failure" : "off";
 
 export default defineConfig({
-    use: { baseURL: process.env.OMNY_BASE_URL ?? "http://localhost:5080", video },
+    use: { baseURL: process.env.OMNY_BASE_URL ?? "http://localhost:5080", video, ignoreHTTPSErrors: true },
     testDir: "../../samples",
     testMatch: "**/tests/*.spec.ts",
     outputDir: "./test-results",

@@ -1,20 +1,27 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { readFile, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const apphost = process.env.OMNY_APPHOST ? resolve(process.env.OMNY_APPHOST) : fileURLToPath(new URL("../../samples/AppHost/Omny.Sample.AppHost.csproj", import.meta.url));
 const aspire = process.env.ASPIRE_CLI ?? "aspire";
+const runId = process.env.OMNY_TEST_RUN_ID ?? randomUUID();
+const cognitoConfigFile = process.env.OMNY_COGNITO_CONFIG_FILE ?? resolve(tmpdir(), `omny-cognito-${runId}.json`);
 const environment = {
     ...process.env,
-    OMNY_TEST_RUN_ID: process.env.OMNY_TEST_RUN_ID ?? randomUUID(),
-    OMNY_ENABLE_TEST_OIDC: process.env.OMNY_ENABLE_TEST_OIDC ?? "1"
+    PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`,
+    OMNY_TEST_RUN_ID: runId,
+    OMNY_GATEWAY_PORT: process.env.OMNY_GATEWAY_PORT ?? "5080",
+    OMNY_COGNITO_CONFIG_FILE: cognitoConfigFile
 };
 
 let failure;
 let started = false;
 try {
-    const start = ["start", "--isolated", "--non-interactive", "--apphost", apphost];
+    // Isolated mode randomizes the stable local Cognito issuer and callback ports.
+    const start = ["start", "--non-interactive", "--apphost", apphost];
     if (process.env.OMNY_ASPIRE_NO_BUILD === "1") start.push("--no-build");
     await run(aspire, start);
     started = true;
@@ -26,11 +33,13 @@ try {
     const url = endpoint("stack-ready");
     if (!url) throw new Error("Aspire did not publish the stack-ready HTTP endpoint.");
     environment.OMNY_BASE_URL = url;
-    if (environment.OMNY_ENABLE_TEST_OIDC === "1") {
-        const issuer = endpoint("test-oidc");
-        if (!issuer) throw new Error("Aspire did not publish the test OIDC endpoint.");
-        environment.OMNY_OIDC_URL = issuer;
-    }
+    const localCognito = JSON.parse(await readFile(cognitoConfigFile, "utf8"));
+    environment.OMNY_OIDC_URL = localCognito.issuer;
+    environment.OMNY_OIDC_CLIENT_ID = localCognito.clientId;
+    environment.OMNY_COGNITO_POOL_ID = localCognito.poolId;
+    environment.OMNY_COGNITO_ENDPOINT = localCognito.endpoint;
+    environment.OMNY_COGNITO_ALICE_SUBJECT = localCognito.aliceSubject;
+    environment.OMNY_COGNITO_BOB_SUBJECT = localCognito.bobSubject;
 
     await run(process.execPath, ["node_modules/@playwright/test/cli.js", "test", ...process.argv.slice(2)]);
 } catch (error) {
@@ -43,6 +52,7 @@ try {
             failure ??= error;
         }
     }
+    await unlink(cognitoConfigFile).catch(() => {});
 }
 if (failure) throw failure;
 

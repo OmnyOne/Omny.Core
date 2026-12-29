@@ -222,8 +222,11 @@ internal sealed class ConfiguredTenantOidc(Microsoft.Extensions.Configuration.IC
         var configured = deployment.Values.Where(candidate => candidate.Id == tenant.Id).ToArray();
         if (configured.Select(candidate => (candidate.Issuer, candidate.Audience)).Distinct().Skip(1).Any())
             throw new InvalidOperationException($"Aliases for tenant '{tenant.Id}' must share one OIDC configuration.");
-        return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? configured.FirstOrDefault()?.Issuer, UriKind.Absolute, out var issuer)
-            && (section["Audience"] ?? configured.FirstOrDefault()?.Audience) is { Length: > 0 } audience ? new TenantOidc(issuer, audience) : null);
+        return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? configured.FirstOrDefault()?.Issuer
+                ?? configuration["OMNY_DEFAULT_OIDC_ISSUER"], UriKind.Absolute, out var issuer)
+            && (section["Audience"] ?? configured.FirstOrDefault()?.Audience
+                ?? configuration["OMNY_DEFAULT_OIDC_AUDIENCE"]) is { Length: > 0 } audience
+                ? new TenantOidc(issuer, audience) : null);
     }
 }
 

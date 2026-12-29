@@ -1,21 +1,22 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { Oidc, TenantAuthorization } from "../../src/omny-typescript/index.ts";
 
-export function configuredAuthorization(testIssuer: string | undefined,
+export function configuredAuthorization(localCognito: Oidc | undefined,
     configuration: string | undefined): TenantAuthorization {
     const tenants = new Map<string, Oidc>(Object.entries(JSON.parse(configuration ?? "{}")));
     const keys = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
     return {
         oidc(tenant) {
-            return testIssuer && ["sample", "sample-alternate", "all-year"].includes(tenant.id)
-                ? { issuer: testIssuer, audience: "omny-api" }
+            return localCognito && ["sample", "sample-alternate", "all-year"].includes(tenant.id)
+                ? localCognito
                 : tenants.get(tenant.id);
         },
         async verifyBearer(token, oidc) {
             try {
                 const issuer = new URL(oidc.issuer);
                 if (issuer.protocol !== "https:" &&
-                    !(oidc.issuer === testIssuer && issuer.protocol === "http:" && issuer.hostname === "localhost"))
+                    !(oidc.issuer === localCognito?.issuer && issuer.protocol === "http:"
+                        && ["localhost", "127.0.0.1"].includes(issuer.hostname)))
                     return false;
 
                 let jwks = keys.get(oidc.issuer);
@@ -30,9 +31,12 @@ export function configuredAuthorization(testIssuer: string | undefined,
                     keys.set(oidc.issuer, jwks);
                 }
                 const { payload } = await jwtVerify(token, jwks, {
-                    issuer: oidc.issuer, audience: oidc.audience, requiredClaims: ["sub", "exp"]
+                    issuer: oidc.issuer, requiredClaims: ["sub", "exp"]
                 });
-                return payload.sub || false;
+                const audienceMatches = payload.token_use !== undefined
+                    ? payload.token_use === "access" && payload.client_id === oidc.audience
+                    : payload.aud === oidc.audience || Array.isArray(payload.aud) && payload.aud.includes(oidc.audience);
+                return audienceMatches ? payload.sub || false : false;
             } catch {
                 return false;
             }

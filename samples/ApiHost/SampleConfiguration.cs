@@ -14,10 +14,12 @@ internal static class SampleConfiguration
         var config = builder.Configuration;
         var deployment = JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?? "{}", HostJson.Default.DictionaryStringTenantSettings)
             ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain.");
-        var testIssuer = builder.Environment.IsDevelopment() ? config["OMNY_TEST_OIDC_ISSUER"] : null;
-        builder.Services.AddSingleton<ITenantDefinitions>(_ => SampleTenantPlugin.Create(deployment, builder.Environment.IsDevelopment(), testIssuer));
-        builder.Services.AddSingleton<ITenantOidcProvider>(_ => new ConfiguredOidc(config, deployment.Values, testIssuer is not null));
-        builder.Services.AddSingleton(provider => new TenantAccess(TenantFeatures.Permissions(), SampleTenantPlugin.Roles(testIssuer),
+        var localCognito = builder.Environment.IsDevelopment() ? LocalCognitoConfiguration.Read(config["OMNY_COGNITO_CONFIG_FILE"]) : null;
+        builder.Services.AddSingleton<ITenantDefinitions>(_ => SampleTenantPlugin.Create(deployment,
+            builder.Environment.IsDevelopment(), localCognito?.Issuer, localCognito?.AliceSubject, localCognito?.BobSubject));
+        builder.Services.AddSingleton<ITenantOidcProvider>(_ => new ConfiguredOidc(config, deployment.Values, localCognito));
+        builder.Services.AddSingleton(provider => new TenantAccess(TenantFeatures.Permissions(),
+            SampleTenantPlugin.Roles(localCognito?.Issuer, localCognito?.BobSubject),
             provider.GetRequiredService<PostgresTenantConfiguration>(), provider.GetRequiredService<PostgresTenantConfiguration>()));
         builder.Services.AddSingleton<IVisitStatements, VisitStatements>();
         builder.Services.AddSingleton<IVisitWriter, PostgresVisitWriter>();
@@ -26,6 +28,18 @@ internal static class SampleConfiguration
             VisitEvents.Register(transaction, services.GetRequiredService<IVisitStatements>())));
     }
 }
+
+internal sealed record LocalCognitoConfiguration(string Issuer, string Audience, string ClientId,
+    string AliceSubject, string BobSubject)
+{
+    public static LocalCognitoConfiguration? Read(string? path) => string.IsNullOrWhiteSpace(path) || !File.Exists(path)
+        ? null
+        : JsonSerializer.Deserialize(File.ReadAllText(path), LocalCognitoJson.Default.LocalCognitoConfiguration);
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(LocalCognitoConfiguration))]
+internal partial class LocalCognitoJson : JsonSerializerContext;
 
 internal sealed record TenantSettings(string Id, string? Issuer, string? Audience, string? Type, string? Subtype,
     string? TimeZone, string? OwnerIssuer, string? OwnerSubject);
@@ -36,18 +50,19 @@ internal sealed record TenantSettings(string Id, string? Issuer, string? Audienc
 internal partial class HostJson : JsonSerializerContext;
 
 internal sealed class ConfiguredOidc(IConfiguration configuration, IEnumerable<TenantSettings> deploymentTenants,
-    bool testOidc)
+    LocalCognitoConfiguration? localCognito)
     : ITenantOidcProvider
 {
     public ValueTask<TenantOidc?> FindAsync(Tenant tenant, CancellationToken cancellationToken)
     {
-        if (testOidc && (tenant.Id is "sample" or "sample-alternate" or "all-year")
-            && Uri.TryCreate(configuration["OMNY_TEST_OIDC_ISSUER"], UriKind.Absolute, out var local))
-            return ValueTask.FromResult<TenantOidc?>(new(local, "omny-api"));
+        if (localCognito is not null && (tenant.Id is "sample" or "sample-alternate" or "all-year")
+            && Uri.TryCreate(localCognito.Issuer, UriKind.Absolute, out var local))
+            return ValueTask.FromResult<TenantOidc?>(new(local, localCognito.Audience));
         var section = configuration.GetSection("Omny:Oidc").GetSection(tenant.Id);
         var deployment = deploymentTenants.FirstOrDefault(candidate => candidate.Id == tenant.Id);
-        return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? deployment?.Issuer, UriKind.Absolute, out var issuer)
-            && (section["Audience"] ?? deployment?.Audience) is { Length: > 0 } audience
+        return ValueTask.FromResult(Uri.TryCreate(section["Issuer"] ?? deployment?.Issuer
+                ?? configuration["OMNY_DEFAULT_OIDC_ISSUER"], UriKind.Absolute, out var issuer)
+            && (section["Audience"] ?? deployment?.Audience ?? configuration["OMNY_DEFAULT_OIDC_AUDIENCE"]) is { Length: > 0 } audience
                 ? new TenantOidc(issuer, audience)
                 : null);
     }

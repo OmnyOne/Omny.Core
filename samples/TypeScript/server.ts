@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { configuredAuthorization } from "./authorization.ts";
 import { resolveTenantHost } from "./origin-security.ts";
 import { postgresSessions } from "./postgres-sessions.ts";
@@ -8,6 +9,9 @@ import { createServer, request as httpRequest } from "node:http";
 import { createApi, defineApi, event, tenantDatabase, tenantProfileClient, BrowserSessions, allowsSessionMutation, readSessionCookie } from "../../src/omny-typescript/index.ts";
 
 const tenantApi = new URL(process.env.OMNY_TENANT_API ?? "http://localhost:5000");
+const localCognito = process.env.OMNY_COGNITO_CONFIG_FILE && existsSync(process.env.OMNY_COGNITO_CONFIG_FILE)
+    ? JSON.parse(readFileSync(process.env.OMNY_COGNITO_CONFIG_FILE, "utf8")) as { issuer: string; audience: string }
+    : undefined;
 const domains = tenantProfileClient((domain, signal) => backend("/api/tenant", domain, signal));
 
 function backend(path: string, domain: string, signal: AbortSignal, authorization?: string, cookie?: string) {
@@ -36,7 +40,7 @@ function backend(path: string, domain: string, signal: AbortSignal, authorizatio
 }
 const checked = event<{ tenant: string }>("typescript.checked.v1");
 checked.handle(({ tenant }) => console.info("Status requested for", tenant));
-const auth = configuredAuthorization(process.env.OMNY_TEST_OIDC_ISSUER, process.env.OMNY_TENANT_OIDC_JSON);
+const auth = configuredAuthorization(localCognito, process.env.OMNY_TENANT_OIDC_JSON);
 const cookieRoutes = process.env.OMNY_DATABASE_URL
     ? sessionRoutes(new BrowserSessions(postgresSessions(process.env.OMNY_DATABASE_URL)), auth)
     : [];
@@ -74,7 +78,7 @@ createServer(async (request, response) => {
             return;
         }
         const origin = new URL(`http://${host}`);
-        if (!process.env.OMNY_TEST_OIDC_ISSUER || !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))
+        if (!localCognito || !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))
             origin.protocol = "https:";
         const url = new URL(request.url ?? "/", origin);
         if (url.origin !== origin.origin) {

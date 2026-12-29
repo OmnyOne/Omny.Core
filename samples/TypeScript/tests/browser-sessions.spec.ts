@@ -3,11 +3,13 @@ import { signIn } from "../../../tests/e2e/oidc.ts";
 
 test("C# and TypeScript share, rotate, and revoke domain-bound browser sessions", async ({ page, context, request, baseURL }) => {
     const issuer = process.env.OMNY_OIDC_URL;
-    test.skip(!issuer || process.env.OMNY_ENABLE_TYPESCRIPT === "0", "Both hosts and test OIDC are required.");
+    test.skip(!issuer || process.env.OMNY_ENABLE_TYPESCRIPT === "0", "Both hosts and local Cognito are required.");
+    const aliceSubject = process.env.OMNY_COGNITO_ALICE_SUBJECT;
+    expect(aliceSubject).toBeTruthy();
     const bearer = await signIn(page, request, "alice", baseURL!, issuer!);
     const origin = new URL(baseURL!);
     origin.hostname = "localhost";
-    await page.goto(new URL("/auth/test-callback", origin).href);
+    await page.goto(new URL("/", origin).href);
 
     const browser = (path: string, method = "GET", useCsrf = true, token?: string) =>
         page.evaluate(async ({ path, method, useCsrf, token }) => {
@@ -24,7 +26,9 @@ test("C# and TypeScript share, rotate, and revoke domain-bound browser sessions"
     const first = await readCookie();
     expect(first).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/", domain: "localhost" });
     expect((await browser("/api/sample/courts")).status).toBe(204);
-    expect(await browser("/api/sample/session")).toEqual({ status: 200, body: { userId: "alice" } });
+    expect(await browser("/api/sample/session")).toEqual({ status: 200, body: {
+        userId: JSON.parse(Buffer.from(bearer.split(".")[1]!, "base64url").toString()).sub
+    } });
     const replay = (path: string, value: string, extra: Record<string, string> = {}) =>
         request.get(new URL(path, origin).href, { headers: { Cookie: `__Host-omny_session=${value}`, ...extra } });
     expect((await replay("/auth/session", first!.value, { Host: "club.example.test" })).status()).toBe(401);
@@ -39,7 +43,7 @@ test("C# and TypeScript share, rotate, and revoke domain-bound browser sessions"
     expect((await browser("/api/sample/session/refresh", "POST")).status).toBe(204);
     expect((await readCookie())?.value).not.toBe(first!.value);
     expect((await replay("/auth/session", first!.value)).status()).toBe(401);
-    expect(await browser("/auth/session")).toEqual({ status: 200, body: { authenticated: true, userId: "alice" } });
+    expect(await browser("/auth/session")).toEqual({ status: 200, body: { authenticated: true, userId: aliceSubject } });
     expect((await browser("/auth/session/refresh", "POST")).status).toBe(204);
     expect((await browser("/api/sample/session")).status).toBe(200);
     expect((await browser("/api/sample/session", "DELETE")).status).toBe(204);

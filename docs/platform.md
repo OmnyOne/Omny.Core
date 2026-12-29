@@ -22,7 +22,7 @@ The TypeScript modules in `src/omny-typescript` provide explicit route and event
 
 `WithCSharpWebApplication` and `WithTypeScriptWebApplication` add HTTP resources. `WithGateway` materializes the SQL, cache, and routing model. Routes accept literal paths, prefix paths ending in `/*`, and one frontend fallback `/**`. Declare `/api` as well as `/api/*` when the prefix's bare path belongs to that API. The deployment manifest carries the same ordered declarations. Keep public paths lowercase while matching differences between YARP, CloudFront, and Cloudflare are investigated.
 
-The Aspire YARP `stack-ready` resource waits for the frontend and backend resources. Its `/_omny/ready` route probes the main API. The ASP.NET Core API becomes healthy when it can open the primary database, query the migration ledger through the tenant configuration migration, and access the visits table. The sample also checks its Floci SQS queue. With cache options enabled, Aspire waits for Redis and exposes DynamoDB through the same Floci resource. The gateway and server-side hosts receive resource configuration through environment variables. The browser receives relative API paths so the origin remains the gateway or CDN.
+The Aspire YARP `stack-ready` resource waits for the frontend and backend resources. Its `/_omny/ready` route probes the main API. The ASP.NET Core API becomes healthy when it can open the primary database, query the migration ledger through the tenant configuration migration, and access the visits table. The sample also checks its Floci SQS queue. With cache options enabled, Aspire waits for Redis and exposes DynamoDB through the same Floci resource. The sample AppHosts also wait for a one-shot Floci Cognito bootstrap that creates a local user pool, code-flow client, and Alice/Bob test users before either API starts. The gateway and server-side hosts receive resource configuration through environment variables. The browser receives relative API paths so the origin remains the gateway or CDN.
 
 | Setting | Meaning |
 | --- | --- |
@@ -36,6 +36,9 @@ The Aspire YARP `stack-ready` resource waits for the frontend and backend resour
 | `AWS_ENDPOINT_URL` | Floci endpoint injected into backend resources by `WithFlociAws()`, with test credentials and a region. |
 | `OMNY_DYNAMODB_ENDPOINT` | The same Floci endpoint when a cache option selects DynamoDB. |
 | `OMNY_SQS_LOCAL_QUEUE_NAME` | The sample queue to create and poll in Floci during local development. |
+| `OMNY_COGNITO_CONFIG_FILE` | AppHost-generated local pool issuer, app-client ID, and sample user subjects for local Cognito OIDC. |
+| `OMNY_DEFAULT_OIDC_ISSUER` / `OMNY_DEFAULT_OIDC_AUDIENCE` | Default tenant trust set by Pulumi from its Cognito pool and public client; explicit tenant settings take precedence. |
+| `OMNY_OIDC_CLIENT_ID` / `OMNY_OIDC_CALLBACK_URL` | Cognito public client and registered callback configured by Pulumi for the managed API. |
 
 Floci data is disposable across AppHost runs. The deployed stack uses AWS SQS and Lambda as defined by Pulumi.
 

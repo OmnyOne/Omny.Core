@@ -111,7 +111,6 @@ jobs:
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Install sample dependencies
         run: |
-          npm ci --prefix samples/TestOidc
           npm ci --prefix samples/TypeScript
           npm ci --prefix samples/React
           npm ci --prefix samples/TypeScriptAppHost
