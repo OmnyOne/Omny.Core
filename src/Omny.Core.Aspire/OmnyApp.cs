@@ -324,6 +324,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             emulator.WithEnvironment("FLOCI_BASE_URL", $"{endpointScheme}://localhost:4566")
                 .WithEnvironment("FLOCI_HOSTNAME", "localhost")
                 .WithEnvironment("FLOCI_SERVICES_LAMBDA_HONOUR_ARCHITECTURES", "true");
+            if (localAwsUseHttpEndpoints)
+                emulator.WithEnvironment("FLOCI_TLS_ENABLED", "false");
             var completionDependency = AddAwsBootstrap(emulator);
             gateway.WaitFor(emulator);
             foreach (var app in serverApps)
