@@ -19,5 +19,8 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "allowScripts": {
+    "protobufjs@7.6.6": true
   }
 }

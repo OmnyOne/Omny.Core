@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Amazon.Lambda.AspNetCoreServer.Hosting;
+using Amazon.Lambda.Serialization.SystemTextJson;
 using Amazon.SQS;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -31,6 +33,9 @@ public static class OmnyAspNetCore
         var services = builder.Services;
         var config = builder.Configuration;
         var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
+        if (aws)
+            services.AddAWSLambdaHosting(LambdaEventSource.HttpApi, hosting =>
+                hosting.Serializer = new SourceGeneratorLambdaJsonSerializer<OmnyLambdaHttpApiJsonSerializerContext>());
         var allowLoopback = builder.Environment.IsDevelopment();
         services.AddSingleton(options);
         services.AddHttpClient("omny-oidc");

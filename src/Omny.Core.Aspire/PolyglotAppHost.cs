@@ -10,6 +10,12 @@ public enum OmnyApplicationRuntime
     TypeScript
 }
 
+public enum OmnyDeploymentTarget
+{
+    Floci,
+    Aws
+}
+
 [AspireDto]
 public sealed class OmnyApplicationDefinition
 {
@@ -44,14 +50,31 @@ public sealed class AwsEmulatorDefinition
 }
 
 [AspireDto]
+public sealed class OmnyDeploymentDefinition
+{
+    public OmnyDeploymentTarget Target { get; init; } = OmnyDeploymentTarget.Floci;
+    public string Region { get; init; } = "ca-central-1";
+    public string ApplicationRoot { get; init; } = "";
+    public string CoreRoot { get; init; } = "";
+    public string? StackName { get; init; }
+    public int BackendMemoryMb { get; init; } = 1024;
+    public int BackendTimeoutSeconds { get; init; } = 30;
+    public bool InvariantGlobalization { get; init; } = true;
+    public Dictionary<string, string> Environment { get; init; } = [];
+    public Dictionary<string, string> EnvironmentReferences { get; init; } = [];
+}
+
+[AspireDto]
 public sealed class OmnyAppHostDefinition
 {
+    public string? ApplicationName { get; init; }
     public string GatewayName { get; init; } = "stack-ready";
     public int? GatewayPort { get; init; }
     public double TraceSamplingRate { get; init; } = 0.1;
     public PostgresOptions? Postgres { get; init; }
     public CacheOptions? Cache { get; init; }
     public AwsEmulatorDefinition? AwsEmulator { get; init; }
+    public OmnyDeploymentDefinition? Deployment { get; init; }
     public OmnyApplicationDefinition[] Applications { get; init; } = [];
 }
 
@@ -68,8 +91,9 @@ public static class PolyglotAppHostExtensions
     {
         ArgumentNullException.ThrowIfNull(definition);
         var app = builder.AddOmnyApp();
-        if (definition.AwsEmulator is { } awsEmulator)
-            app.WithLocalAwsServices(awsEmulator.Bootstrap);
+        if (definition.AwsEmulator is { } awsEmulator
+            && (definition.Deployment is null || definition.Deployment.Target == OmnyDeploymentTarget.Floci))
+            app.WithLocalAwsServices(awsEmulator.Bootstrap, definition.Deployment?.Region ?? awsEmulator.Bootstrap?.Region ?? "us-east-1");
         if (definition.Cache is { } cache)
             app.WithCacheOptions(options =>
             {
@@ -114,7 +138,15 @@ public static class PolyglotAppHostExtensions
         if (gatewayPort is null)
             gatewayPort = int.TryParse(builder.Configuration["OMNY_GATEWAY_PORT"], out var configuredPort)
                 ? configuredPort : 5080;
-        return app.WithGateway(gatewayPort, definition.GatewayName);
+        var gateway = app.WithGateway(gatewayPort, definition.GatewayName);
+        if (definition.Deployment is { } deployment)
+        {
+            if (string.IsNullOrWhiteSpace(definition.ApplicationName))
+                throw new InvalidOperationException("ApplicationName is required when deployment is configured.");
+            builder.AddOmnyDeployment(definition.ApplicationName, deployment, definition.Applications,
+                builder.AppHostDirectory, definition.TraceSamplingRate);
+        }
+        return gateway;
     }
 
     private static void Configure(OmnyApplicationDefinition definition, WebApplicationOptions options, OmnyApp app)

@@ -1,0 +1,334 @@
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { extname, join, relative, resolve, sep } from "node:path";
+import * as aws from "@pulumi/aws";
+import * as pulumi from "@pulumi/pulumi";
+import { cloudFrontProviderDriftPaths } from "./cloudfront.js";
+
+type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
+type DeploymentBackend = { Name: string; Patterns: string[]; ArtifactDirectory: string };
+type DeploymentManifest = {
+    ApplicationName: string;
+    Region: string;
+    Target: "floci" | "aws";
+    TraceSamplingRate: number;
+    UiDirectory: string;
+    Backends: DeploymentBackend[];
+    Routes: DeploymentRoute[];
+    BackendMemoryMb: number;
+    BackendTimeoutSeconds: number;
+    Environment: Record<string, string>;
+    EnvironmentReferences: Record<string, string>;
+};
+
+const manifestPath = required("OMNY_DEPLOY_MANIFEST");
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as DeploymentManifest;
+if (manifest.Target !== "aws" && manifest.Target !== "floci")
+    throw new Error("The deployment manifest target must be aws or floci.");
+if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(manifest.ApplicationName) || manifest.ApplicationName.length > 48)
+    throw new Error("The application name must be a lowercase DNS-style name of at most 48 characters.");
+if (manifest.Backends.length < 1 || manifest.Routes.filter(route => route.Frontend).length !== 1)
+    throw new Error("The deployment manifest must contain at least one backend and exactly one frontend.");
+
+const target = manifest.Target;
+const region = manifest.Region;
+const appName = manifest.ApplicationName;
+const stackName = pulumi.getStack();
+const bucketSuffix = process.env.OMNY_DEPLOY_BUCKET_SUFFIX ?? createHash("sha256")
+    .update(`${appName}/${stackName}`).digest("hex").slice(0, 10);
+const bucketName = `${appName}-${bucketSuffix}-ui`.slice(0, 63).replace(/-+$/g, "");
+const originSecret = target === "aws" ? new pulumi.Config().requireSecret("originSecret") : undefined;
+
+const provider = target === "floci"
+    ? new aws.Provider(`${appName}-provider`, {
+        region,
+        accessKey: process.env.AWS_ACCESS_KEY_ID ?? "test",
+        secretKey: process.env.AWS_SECRET_ACCESS_KEY ?? "test",
+        endpoints: [{
+            apigateway: "https://localhost:4566",
+            apigatewayv2: "https://localhost:4566",
+            cloudfront: "https://localhost:4566",
+            iam: "https://localhost:4566",
+            lambda: "https://localhost:4566",
+            logs: "https://localhost:4566",
+            s3: "https://localhost:4566",
+            s3control: "https://localhost:4566",
+            sts: "https://localhost:4566",
+            xray: "https://localhost:4566"
+        }],
+        insecure: true,
+        skipCredentialsValidation: true,
+        skipMetadataApiCheck: true,
+        skipRegionValidation: true,
+        skipRequestingAccountId: true,
+        s3UsePathStyle: true
+    })
+    : new aws.Provider(`${appName}-provider`, { region });
+
+const name = (value: string) => `${appName}-${value}`;
+const s3Bucket = new aws.s3.BucketV2(name("ui"), {
+    bucket: bucketName,
+    forceDestroy: true,
+    tags: { application: appName, managedBy: "omny-core-aspire", target }
+}, { provider });
+new aws.s3.BucketPublicAccessBlock(name("ui-public-access"), {
+    bucket: s3Bucket.id,
+    blockPublicAcls: true,
+    blockPublicPolicy: true,
+    ignorePublicAcls: true,
+    restrictPublicBuckets: true
+}, { provider });
+new aws.s3.BucketServerSideEncryptionConfigurationV2(name("ui-encryption"), {
+    bucket: s3Bucket.id,
+    rules: [{ applyServerSideEncryptionByDefault: { sseAlgorithm: "AES256" } }]
+}, { provider });
+
+const originAccess = new aws.cloudfront.OriginAccessControl(name("ui-origin-access"), {
+    description: `${appName} private UI bucket`,
+    originAccessControlOriginType: "s3",
+    signingBehavior: "always",
+    signingProtocol: "sigv4"
+}, { provider });
+
+const backendResources = manifest.Backends.map(backend => createBackend(backend));
+const apiRoutes = manifest.Routes.filter(route => !route.Frontend);
+const originByBackend = new Map(backendResources.map(item => [item.name, item]));
+for (const route of apiRoutes) {
+    if (!originByBackend.has(route.Origin))
+        throw new Error(`Route '${route.Pattern}' references unknown backend '${route.Origin}'.`);
+}
+
+const viewerFunction = new aws.cloudfront.Function(name("edge-routing"), {
+    runtime: "cloudfront-js-2.0",
+    publish: true,
+    code: `function handler(event) {
+        var request = event.request;
+        var uri = request.uri;
+        if (uri === "/api" || uri.indexOf("/api/") === 0 || uri === "/auth" || uri.indexOf("/auth/") === 0) {
+            request.headers["x-omny-tenant-domain"] = { value: request.headers.host.value };
+            delete request.headers["x-omny-origin-secret"];
+        } else if (uri.indexOf(".") < 0) {
+            request.uri = "/index.html";
+        }
+        return request;
+    }`
+}, { provider });
+
+const apiOrigins = backendResources.map(item => ({
+    originId: `api-${item.name}`,
+    domainName: item.domainName,
+    originPath: item.originPath ?? "",
+    customOriginConfig: {
+        httpPort: target === "floci" ? 4566 : 80,
+        httpsPort: 443,
+        originProtocolPolicy: target === "floci" ? "http-only" as const : "https-only" as const,
+        originSslProtocols: ["TLSv1.2"],
+        originReadTimeout: 30,
+        originKeepaliveTimeout: 5
+    },
+    connectionAttempts: 3,
+    connectionTimeout: 10,
+    responseCompletionTimeout: 0,
+    customHeaders: originSecret ? [{ name: "X-Omny-Origin-Secret", value: originSecret }] : []
+}));
+const origins = [
+    {
+        originId: "ui",
+        domainName: s3Bucket.bucketRegionalDomainName,
+        originPath: "",
+        connectionAttempts: 3,
+        connectionTimeout: 10,
+        responseCompletionTimeout: 0,
+        customHeaders: [],
+        originAccessControlId: originAccess.id,
+        s3OriginConfig: { originAccessIdentity: "" }
+    },
+    ...apiOrigins
+].sort((left, right) => left.originId.localeCompare(right.originId));
+const providerDriftPaths = cloudFrontProviderDriftPaths(origins, target);
+
+const cacheDisabled = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
+const distribution = new aws.cloudfront.Distribution(name("edge"), {
+    enabled: true,
+    comment: `${appName} application edge`,
+    defaultRootObject: "index.html",
+    origins,
+    defaultCacheBehavior: {
+        targetOriginId: "ui",
+        viewerProtocolPolicy: "redirect-to-https",
+        allowedMethods: ["GET", "HEAD", "OPTIONS"],
+        cachedMethods: ["GET", "HEAD"],
+        compress: true,
+        cachePolicyId: cacheDisabled,
+        functionAssociations: [{ eventType: "viewer-request", functionArn: viewerFunction.arn }]
+    },
+    orderedCacheBehaviors: apiRoutes.map(route => ({
+        pathPattern: route.Pattern,
+        targetOriginId: `api-${route.Origin}`,
+        viewerProtocolPolicy: "redirect-to-https",
+        allowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"],
+        cachedMethods: ["GET", "HEAD"],
+        compress: true,
+        cachePolicyId: cacheDisabled,
+        originRequestPolicyId: "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+        functionAssociations: [{ eventType: "viewer-request", functionArn: viewerFunction.arn }]
+    })),
+    restrictions: { geoRestriction: { restrictionType: "none" } },
+    viewerCertificate: { cloudfrontDefaultCertificate: true }
+}, { provider, ignoreChanges: providerDriftPaths });
+
+new aws.s3.BucketPolicy(name("ui-policy"), {
+    bucket: s3Bucket.id,
+    policy: pulumi.all([s3Bucket.arn, distribution.arn]).apply(([bucketArn, distributionArn]) => JSON.stringify({
+        Version: "2012-10-17",
+        Statement: [{
+            Sid: "AllowCloudFrontReadOnly",
+            Effect: "Allow",
+            Principal: { Service: "cloudfront.amazonaws.com" },
+            Action: ["s3:GetObject"],
+            Resource: `${bucketArn}/*`,
+            Condition: { StringEquals: { "AWS:SourceArn": distributionArn } }
+        }]
+    }))
+}, { provider });
+
+for (const file of walk(manifest.UiDirectory)) {
+    const key = relative(manifest.UiDirectory, file).split(sep).join("/");
+    new aws.s3.BucketObjectv2(`${name("ui-object")}-${createHash("sha1").update(key).digest("hex").slice(0, 12)}`, {
+        bucket: s3Bucket.id,
+        key,
+        source: new pulumi.asset.FileAsset(file),
+        contentType: contentType(file),
+        cacheControl: key === "index.html" ? "no-cache" : "public,max-age=31536000,immutable"
+    }, { provider });
+}
+
+export const applicationName = appName;
+export const deploymentTarget = target;
+export const deploymentRegion = region;
+export const uiBucketName = s3Bucket.bucket;
+export const entrypoint = pulumi.interpolate`https://${distribution.domainName}`;
+export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.api.apiEndpoint]));
+export const backendNames = backendResources.map(item => item.function.name);
+
+function createBackend(backend: DeploymentBackend) {
+    const safe = backend.Name.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+    if (!safe) throw new Error("Backend names must contain at least one letter or digit.");
+    const role = new aws.iam.Role(name(`${safe}-execution`), {
+        assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" }),
+        tags: { application: appName, managedBy: "omny-core-aspire" }
+    }, { provider });
+    new aws.iam.RolePolicyAttachment(name(`${safe}-logs`), {
+        role: role.name,
+        policyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+    }, { provider });
+    const xrayPolicy = target === "aws"
+        ? new aws.iam.RolePolicyAttachment(name(`${safe}-xray`), {
+            role: role.name,
+            policyArn: "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
+        }, { provider })
+        : undefined;
+    const collectorLayer = target === "aws"
+        ? (process.env.OMNY_ADOT_COLLECTOR_LAYER_ARN ??
+            pulumi.interpolate`arn:aws:lambda:${region}:901920570463:layer:aws-otel-collector-arm64-ver-1-166-0:1`)
+        : undefined;
+    const environment: Record<string, pulumi.Input<string>> = {
+        ...manifest.Environment,
+        ASPNETCORE_ENVIRONMENT: "Production",
+        ...(originSecret ? { OMNY_ORIGIN_SECRET: originSecret } : {}),
+        OMNY_TRACE_SAMPLING_RATE: String(manifest.TraceSamplingRate),
+        OTEL_SERVICE_NAME: name(safe),
+        ...(target === "aws" ? {
+            OPENTELEMETRY_COLLECTOR_CONFIG_URI: "/var/task/collector.yaml",
+            OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4318",
+            OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+        } : {})
+    };
+    for (const [key, sourceName] of Object.entries(manifest.EnvironmentReferences)) {
+        const value = process.env[sourceName];
+        if (value === undefined)
+            throw new Error(`Backend environment '${key}' references missing host variable '${sourceName}'.`);
+        environment[key] = pulumi.secret(value);
+    }
+    const lambda = new aws.lambda.Function(name(safe), {
+        name: name(safe),
+        role: role.arn,
+        runtime: "provided.al2023",
+        handler: "bootstrap",
+        architectures: ["arm64"],
+        code: new pulumi.asset.FileArchive(resolve(backend.ArtifactDirectory)),
+        ...(collectorLayer ? { layers: [collectorLayer] } : {}),
+        tracingConfig: { mode: target === "aws" ? "Active" : "PassThrough" },
+        loggingConfig: { logFormat: "Text" },
+        timeout: manifest.BackendTimeoutSeconds,
+        memorySize: manifest.BackendMemoryMb,
+        environment: { variables: environment },
+        tags: { application: appName, managedBy: "omny-core-aspire", target }
+    }, { provider, dependsOn: xrayPolicy ? [xrayPolicy] : [] });
+    const api = new aws.apigatewayv2.Api(name(`${safe}-http`), {
+        name: name(`${safe}-http`),
+        protocolType: "HTTP"
+    }, { provider });
+    const integration = new aws.apigatewayv2.Integration(name(`${safe}-integration`), {
+        apiId: api.id,
+        integrationType: "AWS_PROXY",
+        integrationUri: lambda.invokeArn,
+        payloadFormatVersion: "2.0",
+        timeoutMilliseconds: 29000
+    }, { provider });
+    new aws.apigatewayv2.Route(name(`${safe}-default-route`), {
+        apiId: api.id,
+        routeKey: "$default",
+        target: pulumi.interpolate`integrations/${integration.id}`
+    }, { provider });
+    new aws.apigatewayv2.Stage(name(`${safe}-default-stage`), {
+        apiId: api.id,
+        name: "$default",
+        autoDeploy: true
+    }, { provider });
+    new aws.lambda.Permission(name(`${safe}-invoke`), {
+        action: "lambda:InvokeFunction",
+        function: lambda.name,
+        principal: "apigateway.amazonaws.com",
+        sourceArn: pulumi.interpolate`${api.executionArn}/*/*`
+    }, { provider });
+    const endpoint = api.apiEndpoint.apply(value => new URL(value));
+    return {
+        name: safe,
+        function: lambda,
+        api,
+        domainName: endpoint.apply(value => value.hostname),
+        originPath: endpoint.apply(value => value.pathname === "/" ? undefined : value.pathname)
+    };
+}
+
+function walk(directory: string): string[] {
+    return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+        const path = join(directory, entry.name);
+        return entry.isDirectory() ? walk(path) : [path];
+    });
+}
+
+function contentType(file: string): string {
+    const extension = extname(file).toLowerCase();
+    const types: Record<string, string> = {
+        ".css": "text/css; charset=utf-8",
+        ".html": "text/html; charset=utf-8",
+        ".ico": "image/x-icon",
+        ".js": "text/javascript; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".png": "image/png",
+        ".svg": "image/svg+xml",
+        ".wasm": "application/wasm",
+        ".webp": "image/webp",
+        ".woff": "font/woff",
+        ".woff2": "font/woff2"
+    };
+    return types[extension] ?? "application/octet-stream";
+}
+
+function required(name: string): string {
+    const value = process.env[name];
+    if (!value) throw new Error(`Set ${name}.`);
+    return value;
+}
