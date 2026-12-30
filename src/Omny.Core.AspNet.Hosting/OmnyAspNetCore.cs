@@ -113,7 +113,8 @@ public static class OmnyAspNetCore
         services.TryAddSingleton(provider => new BrowserOidcEndpoints(tenants: provider.GetRequiredService<ITenantDirectory>(),
             oidc: provider.GetRequiredService<ITenantOidcProvider>(), sessions: provider.GetRequiredService<BrowserSessions>(),
             authenticateBearer: provider.GetRequiredService<ITenantDirectory>().AuthenticateTenantIdentity(
-                provider.GetRequiredService<ITenantOidcProvider>(), allowLoopback),
+                provider.GetRequiredService<ITenantOidcProvider>(), allowLoopback,
+                provider.GetRequiredService<IHttpClientFactory>().CreateClient("omny-oidc")),
             clients: provider.GetRequiredService<IHttpClientFactory>(), allowLoopbackHttp: allowLoopback));
         services.TryAddSingleton(provider =>
         {

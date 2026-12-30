@@ -271,7 +271,10 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
             return null;
         var manager = metadata.GetOrAdd(configuration.Issuer, issuer => new ConfigurationManager<OpenIdConnectConfiguration>(
             issuer.AbsoluteUri.TrimEnd('/') + "/.well-known/openid-configuration",
-            new OpenIdConnectConfigurationRetriever(), new HttpDocumentRetriever { RequireHttps = issuer.Scheme == Uri.UriSchemeHttps }));
+            new OpenIdConnectConfigurationRetriever(), new HttpDocumentRetriever(http)
+            {
+                RequireHttps = issuer.Scheme == Uri.UriSchemeHttps
+            }));
         try
         {
             var document = await manager.GetConfigurationAsync(cancellationToken);

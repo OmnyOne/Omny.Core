@@ -12,6 +12,8 @@ namespace Omny.Core.AspNet;
 
 public static class TenantAuthentication
 {
+    private static readonly HttpClient DefaultOidcHttpClient = new();
+
     public static ApiAuthorization UseTenantOidc(this ITenantDirectory tenants, ITenantOidcProvider provider)
     {
         var authenticate = tenants.AuthenticateTenantOidc(provider);
@@ -19,17 +21,18 @@ public static class TenantAuthentication
     }
 
     public static ApiAuthentication AuthenticateTenantOidc(this ITenantDirectory tenants, ITenantOidcProvider provider,
-        bool allowLoopbackHttp = false)
+        bool allowLoopbackHttp = false, HttpClient? oidcHttpClient = null)
     {
-        var authenticate = tenants.AuthenticateTenantIdentity(provider, allowLoopbackHttp);
+        var authenticate = tenants.AuthenticateTenantIdentity(provider, allowLoopbackHttp, oidcHttpClient);
         return async (request, token) => (await authenticate(request, token))?.Subject.Subject;
     }
 
     public static ApiTenantAuthentication AuthenticateTenantIdentity(this ITenantDirectory tenants, ITenantOidcProvider provider,
-        bool allowLoopbackHttp = false)
+        bool allowLoopbackHttp = false, HttpClient? oidcHttpClient = null)
     {
         var discovery = new ConcurrentDictionary<Uri, ConfigurationManager<OpenIdConnectConfiguration>>();
         var tokenHandler = new JsonWebTokenHandler();
+        var httpClient = oidcHttpClient ?? DefaultOidcHttpClient;
         return async (request, cancellationToken) =>
         {
             if (!AuthenticationHeaderValue.TryParse(request.Authorization, out var header)
@@ -47,7 +50,10 @@ public static class TenantAuthentication
                 new ConfigurationManager<OpenIdConnectConfiguration>(
                     issuer.AbsoluteUri.TrimEnd('/') + "/.well-known/openid-configuration",
                     new OpenIdConnectConfigurationRetriever(),
-                    new HttpDocumentRetriever { RequireHttps = issuer.Scheme == Uri.UriSchemeHttps }));
+                    new HttpDocumentRetriever(httpClient)
+                    {
+                        RequireHttps = issuer.Scheme == Uri.UriSchemeHttps
+                    }));
             try
             {
                 var metadata = await manager.GetConfigurationAsync(cancellationToken);

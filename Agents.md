@@ -13,5 +13,6 @@ Omny.Core is a reusable application framework. Keep all changes generic and usef
 - AWS ADOT deployment must set `OPENTELEMETRY_COLLECTOR_CONFIG_URI` to the packaged collector configuration and retain X-Ray exporter permissions/tracing.
 - CloudFront must route extensionless UI paths to the SPA entrypoint without converting API 403/404 responses into successful HTML. Floci stores but does not execute CloudFront Functions; local deployment demos must explicitly emulate only those edge request rewrites/headers. The API origin-secret guard is AWS-only, so Floci is not a security boundary.
 - Native AOT HTTP API hosts must register the source-generated API Gateway v2 serializer context; do not rely on reflection-based event serialization.
+- OIDC TLS validation must remain enabled by default. Any local-emulator certificate exception must be explicit, narrowly restricted to loopback issuer hostnames, and documented as unsuitable for production.
 - Run the affected Core checks and record exact commands and results in the handoff. Do not claim unavailable checks passed.
 - Do not publish, deploy, or change shared external resources unless the user explicitly authorizes that action.

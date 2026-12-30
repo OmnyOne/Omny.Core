@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.IdentityModel.Protocols;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Omny.Core.AspNet;
@@ -44,12 +45,13 @@ tlsBuilder.Configuration["OMNY_OIDC_ALLOW_LOOPBACK_TLS"] = "true";
 tlsBuilder.AddOmnyAspNetCore();
 await using var tlsApp = tlsBuilder.Build();
 var tlsClient = tlsApp.Services.GetRequiredService<IHttpClientFactory>().CreateClient("omny-oidc");
-var tlsBody = await tlsClient.GetStringAsync($"https://localhost:{tlsPort}/.well-known/openid-configuration");
+var tlsBody = await new HttpDocumentRetriever(tlsClient).GetDocumentAsync(
+    $"https://localhost:{tlsPort}/.well-known/openid-configuration", CancellationToken.None);
 var tlsHost = await tlsAcceptedHost;
 if (tlsBody != "ok" || tlsHost != $"localhost:{tlsPort}")
     throw new InvalidOperationException($"Loopback TLS OIDC transport failed: {tlsHost}, {tlsBody}.");
 
-Console.WriteLine("PASS OIDC transport permits untrusted TLS only when the issuer host is loopback");
+Console.WriteLine("PASS OIDC metadata retrieval uses the configured transport and permits untrusted TLS only for loopback issuers");
 
 static async Task<string?> ServeOneRequestAsync(TcpListener listener)
 {
