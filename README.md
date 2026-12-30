@@ -66,6 +66,8 @@ Use the printed localhost URL with `/api/status` and `/api/visits`. POST a plain
 
 For the HTTP API Lambda hosting adapter, Native AOT consumers should register `SourceGeneratorLambdaJsonSerializer<OmnyLambdaHttpApiJsonSerializerContext>` as their assembly `LambdaSerializer`. Core supplies the reusable API Gateway v2 request/response context so the hosting adapter does not fall back to reflection.
 
+The named `omny-oidc` client honors `OMNY_OIDC_CONNECT_HOST` when an issuer URL must retain its public/TLS hostname while TCP connects through a different reachable host (for example, across a container boundary). The request URI and TLS hostname remain unchanged. Loopback HTTP provider and callback URLs are allowed in Development; production-like hosts must explicitly set `OMNY_OIDC_ALLOW_LOOPBACK_HTTP=true` to opt in.
+
 Use `aspire do <application>-deployment-preview --apphost <path>` to preview, `aspire deploy --apphost <path>` to deploy, and `aspire do <application>-deployment-destroy-preview --apphost <path>` to review stack deletion. Destruction additionally requires `OMNY_DESTROY_CONFIRM` to exactly match the application name. Keep app identity, business routes and environment references in the consumer AppHost; Core owns only portable deployment mechanics. The local Floci provider refreshes Pulumi state before operations because its in-memory service state can be recreated with the AppHost.
 
 - [Architecture handoff: purpose, code structure, integrations, runtime contracts, roadmap, and open questions](docs/architecture-and-roadmap.md)

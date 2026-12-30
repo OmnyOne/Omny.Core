@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -36,9 +37,30 @@ public static class OmnyAspNetCore
         if (aws)
             services.AddAWSLambdaHosting<OmnyLambdaHttpApiJsonSerializerContext>(LambdaEventSource.HttpApi,
                 new SourceGeneratorLambdaJsonSerializer<OmnyLambdaHttpApiJsonSerializerContext>(), _ => { });
-        var allowLoopback = builder.Environment.IsDevelopment();
+        var allowLoopback = builder.Environment.IsDevelopment()
+            || bool.TryParse(config["OMNY_OIDC_ALLOW_LOOPBACK_HTTP"], out var configuredLoopback) && configuredLoopback;
         services.AddSingleton(options);
-        services.AddHttpClient("omny-oidc");
+        var oidcConnectHost = config["OMNY_OIDC_CONNECT_HOST"];
+        services.AddHttpClient("omny-oidc").ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            var handler = new SocketsHttpHandler();
+            if (!string.IsNullOrWhiteSpace(oidcConnectHost))
+                handler.ConnectCallback = async (context, cancellationToken) =>
+                {
+                    var client = new TcpClient();
+                    try
+                    {
+                        await client.ConnectAsync(oidcConnectHost, context.DnsEndPoint.Port, cancellationToken);
+                        return client.GetStream();
+                    }
+                    catch
+                    {
+                        client.Dispose();
+                        throw;
+                    }
+                };
+            return handler;
+        });
         services.TryAddSingleton(_ => JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?? "{}",
             OmnyHostJson.Default.DictionaryStringOmnyTenantSettings)
             ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain."));
