@@ -3,7 +3,8 @@ using Omny.Core.Tenancy;
 
 namespace Omny.Core.Sql.Dapper;
 
-public sealed class PostgresTenantConfiguration(ISql sql) : ITenantDefinitions, ITenantRoleAssignments, ITenantRolePermissions
+public sealed class PostgresTenantConfiguration(ISql sql) : ITenantDefinitions, ITenantRoleAssignments,
+    ITenantRolePermissions, ITenantRoleManagement
 {
     private static readonly Tenant Configuration = new("");
 
@@ -45,6 +46,35 @@ public sealed class PostgresTenantConfiguration(ISql sql) : ITenantDefinitions, 
             SELECT permission FROM omny_role_permissions WHERE tenant_id = @id AND role = @role
             """, new("id", tenant.Id), new("role", role)), row => row.GetString(0), cancellationToken);
         return new HashSet<string>(matches, StringComparer.Ordinal);
+    }
+
+    public async ValueTask AssignRoleAsync(Tenant tenant, TenantSubject subject, string role,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(role)) throw new ArgumentException("A role is required.", nameof(role));
+        await sql.ExecuteAsync(Configuration, new("""
+            INSERT INTO omny_tenant_assignments (tenant_id, issuer, subject)
+            VALUES (@tenant_id, @issuer, @subject)
+            ON CONFLICT DO NOTHING
+            """, new("tenant_id", tenant.Id), new("issuer", subject.Issuer),
+            new("subject", subject.Subject)), cancellationToken);
+        await sql.ExecuteAsync(Configuration, new("""
+            INSERT INTO omny_tenant_roles (tenant_id, issuer, subject, role)
+            VALUES (@tenant_id, @issuer, @subject, @role)
+            ON CONFLICT DO NOTHING
+            """, new("tenant_id", tenant.Id), new("issuer", subject.Issuer),
+            new("subject", subject.Subject), new("role", role)), cancellationToken);
+    }
+
+    public async ValueTask RemoveRoleAsync(Tenant tenant, TenantSubject subject, string role,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(role)) throw new ArgumentException("A role is required.", nameof(role));
+        await sql.ExecuteAsync(Configuration, new("""
+            DELETE FROM omny_tenant_roles
+            WHERE tenant_id = @tenant_id AND issuer = @issuer AND subject = @subject AND role = @role
+            """, new("tenant_id", tenant.Id), new("issuer", subject.Issuer),
+            new("subject", subject.Subject), new("role", role)), cancellationToken);
     }
 
     private static string? Optional(string value) => value.Length == 0 ? null : value;

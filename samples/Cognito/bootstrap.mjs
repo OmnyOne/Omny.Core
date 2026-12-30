@@ -58,6 +58,7 @@ if (!client?.ClientId) throw new Error("The local Cognito service did not return
 
 const aliceSubject = await ensureUser("alice@example.test");
 const bobSubject = await ensureUser("bob@example.test");
+const inviteeSubject = await ensureUser("invitee@example.test");
 const discovery = await retryUntilReady("Cognito discovery", async () => {
     const response = await fetch(`${endpoint}/${pool.Id}/.well-known/openid-configuration`, {
         signal: AbortSignal.timeout(5_000)
@@ -83,7 +84,8 @@ const configuration = {
     logoutUrl: new URL("/", callbackUrl).href,
     audience: client.ClientId,
     aliceSubject,
-    bobSubject
+    bobSubject,
+    inviteeSubject
 };
 await mkdir(dirname(outputPath), { recursive: true });
 await writeFile(outputPath, JSON.stringify(configuration), { mode: 0o600 });

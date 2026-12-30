@@ -6,6 +6,10 @@ ASP.NET Core API and event hosts should be minimal and use convention-over-confi
 
 The visit-book sample has a Blazor WebAssembly frontend and a separate ASP.NET Core API host. The SharpFlare Worker uses the same API library through Cloudflare bindings with D1. These demonstrate selected adapters; the SQLite single-process profile and GCP/Azure deployment profiles are future work.
 
+## Core contribution contract
+
+Omny.Core changes must remain reusable platform capabilities. When a downstream application motivates a change, name and describe the source, tests, samples, branches, commits, and documentation after the generic contract or integration primitive—not after the requesting application. Keep product-specific rules, data, UI, and assertions in that product. Core tests should use neutral fixtures that prove the portable behavior, and samples should demonstrate the framework API without embedding a consumer's identity or terminology.
+
 ## Run the sample
 
 Use a current .NET 10 SDK or .NET 11, Aspire CLI 17.0.2 or the latest stable release, Node.js 24+, and Docker. Make sure the `aspire` on your PATH supports `start`, `wait`, and `stop`.

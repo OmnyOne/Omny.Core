@@ -55,12 +55,8 @@ public static class OmnyEndpoints
 
                 using var reader = new StreamReader(request.Body, leaveOpen: true);
                 var response = await handler(input with { Body = await reader.ReadToEndAsync(cancellationToken) }, cancellationToken);
-                context.Response.StatusCode = response.Status;
-                context.Response.ContentType = response.ContentType;
-                if (response.CacheControl is { } cacheControl)
-                    context.Response.Headers.CacheControl = cacheControl;
-                if (response.Status is not (204 or 304) && !HttpMethods.IsHead(request.Method))
-                    await context.Response.WriteAsync(response.Body, cancellationToken);
+                await ApiResponseWriter.WriteAsync(context.Response, response, cancellationToken,
+                    HttpMethods.IsHead(request.Method));
             };
             // ApiExplorer recognizes MethodInfo metadata on RequestDelegate routes.
             var endpoint = endpoints.MapMethods(pattern, ApiMethods.Names(methods), invoke).WithMetadata(invoke.Method);

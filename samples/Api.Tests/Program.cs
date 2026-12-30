@@ -16,6 +16,7 @@ using Omny.Sample.Api;
 var database = Environment.GetEnvironmentVariable("OMNY_DATABASE")
     ?? throw new InvalidOperationException("Set OMNY_DATABASE to a migrated test database.");
 var sql = new PostgresSql(new TenantDatabases(database));
+var tenantConfiguration = new PostgresTenantConfiguration(sql);
 var events = new PostgresEvents(sql);
 var statements = new VisitStatements();
 var tenant = new Tenant(Guid.NewGuid().ToString("N"));
@@ -44,6 +45,53 @@ catch (ExpectedFailure)
     Check(await CountAsync("SELECT count(*) FROM omny_outbox WHERE id = @id") == 0, "The event survived a rollback.");
 }
 Console.WriteLine("PASS atomic rollback");
+
+var typedTable = "omny_sql_reader_test_" + Guid.NewGuid().ToString("N");
+await sql.ExecuteAsync(tenant, new SqlStatement($"""
+    CREATE TABLE {typedTable} (
+        tenant_id text NOT NULL,
+        record_id uuid NOT NULL,
+        enabled boolean NOT NULL,
+        PRIMARY KEY (tenant_id, record_id)
+    )
+    """), default);
+try
+{
+    var typedId = Guid.NewGuid();
+    await sql.ExecuteAsync(tenant, new SqlStatement($"""
+        INSERT INTO {typedTable} (tenant_id, record_id, enabled) VALUES (@tenant_id, @record_id, @enabled)
+        """, new("tenant_id", tenant.Id), new("record_id", typedId), new("enabled", true)), default);
+    var typedRows = await sql.QueryAsync(tenant, new SqlStatement($"""
+        SELECT record_id, enabled FROM {typedTable} WHERE tenant_id = @tenant_id AND record_id = @record_id
+        """, new("tenant_id", tenant.Id), new("record_id", typedId)),
+        row => (row.GetGuid(0), row.GetBoolean(1)), default);
+    Check(typedRows.SequenceEqual([(typedId, true)]), "Typed UUID/boolean SQL round-trip changed values.");
+
+    var rolledBackId = Guid.NewGuid();
+    try
+    {
+        await sql.InTransactionAsync(tenant, async (session, token) =>
+        {
+            await session.ExecuteAsync(tenant, new SqlStatement($"""
+                INSERT INTO {typedTable} (tenant_id, record_id, enabled) VALUES (@tenant_id, @record_id, @enabled)
+                """, new("tenant_id", tenant.Id), new("record_id", rolledBackId), new("enabled", false)), token);
+            throw new ExpectedFailure();
+        });
+        throw new InvalidOperationException("Expected the typed SQL transaction to fail.");
+    }
+    catch (ExpectedFailure)
+    {
+        var rolledBackRows = await sql.QueryAsync(tenant, new SqlStatement($"""
+            SELECT record_id FROM {typedTable} WHERE tenant_id = @tenant_id AND record_id = @record_id
+            """, new("tenant_id", tenant.Id), new("record_id", rolledBackId)), row => row.GetGuid(0), default);
+        Check(rolledBackRows.Count == 0, "Typed row write survived transaction rollback.");
+    }
+    Console.WriteLine("PASS typed UUID/boolean SQL mapping and rollback");
+}
+finally
+{
+    await sql.ExecuteAsync(tenant, new SqlStatement($"DROP TABLE {typedTable}"), default);
+}
 
 await events.CommitAsync(tenant, envelope, async (session, token) =>
 {
@@ -83,6 +131,17 @@ Console.WriteLine("PASS bounded expired session cleanup");
 Check((await events.FindPendingSourcesAsync(tenant, [])).Count == 0, "Empty source selection should return no events.");
 Check((await events.FindPendingSourcesAsync(tenant, ["quoted' source"])).Count == 0,
     "Source selection should treat values as parameters.");
+
+var roleSubject = new TenantSubject("https://issuer.example.test", "role-management-test");
+await tenantConfiguration.AssignRoleAsync(tenant, roleSubject, "staff", default);
+await tenantConfiguration.AssignRoleAsync(tenant, roleSubject, "staff", default);
+var assignedRoles = await tenantConfiguration.FindRolesAsync(tenant, roleSubject, default);
+Check(assignedRoles is { Count: 1 } && assignedRoles.Contains("staff"),
+    "Role assignment was not persisted exactly once.");
+await tenantConfiguration.RemoveRoleAsync(tenant, roleSubject, "staff", default);
+var removedRoles = await tenantConfiguration.FindRolesAsync(tenant, roleSubject, default);
+Check(removedRoles is { Count: 0 }, "Role removal did not remove the persisted grant.");
+Console.WriteLine("PASS tenant role assignment mutation and idempotency");
 
 var invocation = Guid.NewGuid().ToString("D");
 var otherInvocation = Guid.NewGuid().ToString("D");

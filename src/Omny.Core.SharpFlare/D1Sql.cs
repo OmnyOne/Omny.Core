@@ -82,5 +82,19 @@ public sealed class D1Sql(Func<Tenant, CfD1Database> databaseFor) : ISql
         public string GetString(int ordinal) => values[ordinal].GetString()
             ?? throw new InvalidOperationException("D1 returned a null string.");
         public long GetInt64(int ordinal) => values[ordinal].GetInt64();
+        public Guid GetGuid(int ordinal) => values[ordinal].ValueKind == JsonValueKind.String
+            && Guid.TryParse(values[ordinal].GetString(), out var value)
+                ? value
+                : throw new InvalidOperationException("D1 returned a value that is not a UUID string.");
+        public bool GetBoolean(int ordinal) => values[ordinal].ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number when values[ordinal].TryGetInt64(out var value) && value is 0 or 1 => value == 1,
+            JsonValueKind.String when bool.TryParse(values[ordinal].GetString(), out var value) => value,
+            JsonValueKind.String when values[ordinal].GetString() == "0" => false,
+            JsonValueKind.String when values[ordinal].GetString() == "1" => true,
+            _ => throw new InvalidOperationException("D1 returned a value that is not a boolean.")
+        };
     }
 }

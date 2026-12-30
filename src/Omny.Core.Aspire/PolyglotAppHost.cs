@@ -107,6 +107,7 @@ public static class PolyglotAppHostExtensions
                 options.TestDbNameApproach = postgres.TestDbNameApproach;
                 options.MigrationProject = postgres.MigrationProject;
                 options.ScriptsDirectory = postgres.ScriptsDirectory;
+                options.AdditionalScriptsDirectories = postgres.AdditionalScriptsDirectories;
             });
 
         var gatewayPort = definition.GatewayPort;

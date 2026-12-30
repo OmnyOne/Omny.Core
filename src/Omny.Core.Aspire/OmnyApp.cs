@@ -22,6 +22,7 @@ public sealed class PostgresOptions
     public TestDbNameApproach TestDbNameApproach { get; set; }
     public string? MigrationProject { get; set; }
     public string? ScriptsDirectory { get; set; }
+    public string[]? AdditionalScriptsDirectories { get; set; }
 }
 
 [AspireDto]
@@ -242,7 +243,9 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
                 throw new InvalidOperationException("DomainMigrationFiles is required when PlatformDbName is configured.");
             migration = builder.AddDotnetProject("db-init", ProjectPath(project), options => options.ExcludeLaunchProfile = true)
                 .WithEnvironment("OMNY_DB_NAME", name)
-                .WithEnvironment("OMNY_DB_SCRIPTS", ProjectPath(scripts))
+                .WithEnvironment("OMNY_DB_SCRIPTS", string.Join(Path.PathSeparator,
+                    new[] { scripts }.Concat(postgres.AdditionalScriptsDirectories ?? [])
+                        .Select(ProjectPath)))
                 .WithEnvironment("OMNY_DATABASE", database);
             if (platformDatabase is not null)
                 migration.WithEnvironment("OMNY_DB_MIGRATIONS", string.Join(',', postgres.DomainMigrationFiles!));
@@ -260,7 +263,9 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             platformMigration = builder.AddDotnetProject("platform-db-init", ProjectPath(platformProject),
                     options => options.ExcludeLaunchProfile = true)
                 .WithEnvironment("OMNY_DB_NAME", platformName!)
-                .WithEnvironment("OMNY_DB_SCRIPTS", ProjectPath(platformScripts))
+                .WithEnvironment("OMNY_DB_SCRIPTS", string.Join(Path.PathSeparator,
+                    new[] { platformScripts }.Concat(postgres.AdditionalScriptsDirectories ?? [])
+                        .Select(ProjectPath)))
                 .WithEnvironment("OMNY_DB_MIGRATIONS", string.Join(',', postgres.PlatformMigrationFiles))
                 .WithEnvironment("OMNY_DATABASE", platformDatabase);
             if (server is not null)

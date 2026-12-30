@@ -5,7 +5,9 @@ using Npgsql;
 var database = Required("OMNY_DB_NAME");
 if (!Regex.IsMatch(database, @"\A[a-zA-Z_][a-zA-Z0-9_]{0,62}\z"))
     throw new InvalidOperationException("OMNY_DB_NAME must be a PostgreSQL identifier of at most 63 ASCII characters.");
-var scripts = Directory.GetFiles(Required("OMNY_DB_SCRIPTS"), "*.sql").Order(StringComparer.Ordinal).ToArray();
+var scriptDirectories = Required("OMNY_DB_SCRIPTS").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+var scripts = scriptDirectories.SelectMany(directory => Directory.GetFiles(directory, "*.sql"))
+    .Distinct(StringComparer.Ordinal).OrderBy(path => Path.GetFileName(path), StringComparer.Ordinal).ToArray();
 if (Environment.GetEnvironmentVariable("OMNY_DB_MIGRATIONS") is { } selection)
 {
     var available = scripts.ToDictionary(path => Path.GetFileName(path), StringComparer.Ordinal);
