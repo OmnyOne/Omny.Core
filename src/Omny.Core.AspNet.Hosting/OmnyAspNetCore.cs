@@ -34,8 +34,8 @@ public static class OmnyAspNetCore
         var config = builder.Configuration;
         var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
         if (aws)
-            services.AddAWSLambdaHosting(LambdaEventSource.HttpApi, hosting =>
-                hosting.Serializer = new SourceGeneratorLambdaJsonSerializer<OmnyLambdaHttpApiJsonSerializerContext>());
+            services.AddAWSLambdaHosting<OmnyLambdaHttpApiJsonSerializerContext>(LambdaEventSource.HttpApi,
+                new SourceGeneratorLambdaJsonSerializer<OmnyLambdaHttpApiJsonSerializerContext>(), _ => { });
         var allowLoopback = builder.Environment.IsDevelopment();
         services.AddSingleton(options);
         services.AddHttpClient("omny-oidc");

@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
-import { cloudFrontProviderDriftPaths } from "./cloudfront.js";
+import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
 
 type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
 type DeploymentBackend = { Name: string; Patterns: string[]; ArtifactDirectory: string };
