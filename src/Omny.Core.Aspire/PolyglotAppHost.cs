@@ -47,6 +47,7 @@ public sealed class AwsBootstrapDefinition
 public sealed class AwsEmulatorDefinition
 {
     public AwsBootstrapDefinition? Bootstrap { get; init; }
+    public bool UseHttpEndpoints { get; init; }
 }
 
 [AspireDto]
@@ -93,7 +94,8 @@ public static class PolyglotAppHostExtensions
         var app = builder.AddOmnyApp();
         if (definition.AwsEmulator is { } awsEmulator
             && (definition.Deployment is null || definition.Deployment.Target == OmnyDeploymentTarget.Floci))
-            app.WithLocalAwsServices(awsEmulator.Bootstrap, definition.Deployment?.Region ?? awsEmulator.Bootstrap?.Region ?? "us-east-1");
+            app.WithLocalAwsServices(awsEmulator.Bootstrap,
+                definition.Deployment?.Region ?? awsEmulator.Bootstrap?.Region ?? "us-east-1", awsEmulator.UseHttpEndpoints);
         if (definition.Cache is { } cache)
             app.WithCacheOptions(options =>
             {

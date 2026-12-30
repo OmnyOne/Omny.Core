@@ -61,6 +61,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
     private bool emulateAws;
     private string awsRegion = "us-east-1";
     private AwsBootstrapDefinition? localAwsBootstrap;
+    private bool localAwsUseHttpEndpoints;
     private TelemetryOptions telemetry = new();
     private IResourceBuilder<IResourceWithConnectionString>? externalUri;
     private IResourceBuilder<IResourceWithConnectionString>? platformExternalUri;
@@ -125,12 +126,14 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         return this;
     }
 
-    public OmnyApp WithLocalAwsServices(AwsBootstrapDefinition? bootstrap = null, string region = "us-east-1")
+    public OmnyApp WithLocalAwsServices(AwsBootstrapDefinition? bootstrap = null, string region = "us-east-1",
+        bool useHttpEndpoints = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(region);
         emulateAws = true;
         awsRegion = region;
         localAwsBootstrap = bootstrap;
+        localAwsUseHttpEndpoints = useHttpEndpoints;
         return this;
     }
 
@@ -317,7 +320,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             var emulator = builder.AddFlociAws("aws-local", port: 4566, defaultRegion: awsRegion).WithImageTag("2.7.0")
                 .WithDockerSocket()
                 .WithHostPort(4566);
-            emulator.WithEnvironment("FLOCI_BASE_URL", "https://localhost:4566")
+            var endpointScheme = localAwsUseHttpEndpoints ? "http" : "https";
+            emulator.WithEnvironment("FLOCI_BASE_URL", $"{endpointScheme}://localhost:4566")
                 .WithEnvironment("FLOCI_HOSTNAME", "localhost")
                 .WithEnvironment("FLOCI_SERVICES_LAMBDA_HONOUR_ARCHITECTURES", "true");
             var completionDependency = AddAwsBootstrap(emulator);
@@ -352,7 +356,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         foreach (var (name, resourceName) in definition.EnvironmentReferences)
             executable.WithEnvironment(name, ReferenceExpression.Create($"{GetApplicationEndpoint(resourceName)}"));
         if (definition.EndpointEnvironmentVariable is { Length: > 0 } endpointVariable)
-            executable.WithEnvironment(endpointVariable, ReferenceExpression.Create($"https://localhost:4566"));
+            executable.WithEnvironment(endpointVariable, ReferenceExpression.Create($"{(localAwsUseHttpEndpoints ? "http" : "https")}://localhost:4566"));
         return executable.WaitFor(emulator);
     }
 
