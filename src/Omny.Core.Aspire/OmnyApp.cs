@@ -345,13 +345,14 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         if (localAwsBootstrap is not { } definition)
             return null;
         var executable = builder.AddExecutable(definition.Name, definition.Command, definition.WorkingDirectory,
-                definition.Arguments)
-            .WithCertificateTrustConfiguration(context =>
+            definition.Arguments);
+        if (!localAwsUseHttpEndpoints)
+            executable.WithCertificateTrustConfiguration(context =>
             {
                 context.EnvironmentVariables["NODE_EXTRA_CA_CERTS"] = context.CertificateBundlePath;
                 return Task.CompletedTask;
-            })
-            .WithReference(emulator)
+            });
+        executable.WithReference(emulator)
             .WithEnvironment("AWS_REGION", definition.Region);
         foreach (var (name, value) in definition.Environment)
             executable.WithEnvironment(name, value);
