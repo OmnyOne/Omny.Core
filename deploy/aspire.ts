@@ -37,7 +37,9 @@ const stackName = pulumi.getStack();
 const bucketSuffix = process.env.OMNY_DEPLOY_BUCKET_SUFFIX ?? createHash("sha256")
     .update(`${appName}/${stackName}`).digest("hex").slice(0, 10);
 const bucketName = `${appName}-${bucketSuffix}-ui`.slice(0, 63).replace(/-+$/g, "");
-const originSecret = target === "aws" ? new pulumi.Config().requireSecret("originSecret") : undefined;
+const originSecret = target === "aws"
+    ? new pulumi.Config().requireSecret("originSecret")
+    : pulumi.secret(createHash("sha256").update(`local-origin/${appName}/${stackName}`).digest("hex"));
 
 const provider = target === "floci"
     ? new aws.Provider(`${appName}-provider`, {
