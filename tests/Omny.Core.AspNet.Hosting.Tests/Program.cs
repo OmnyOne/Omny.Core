@@ -1,5 +1,9 @@
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,6 +28,29 @@ if (body != "ok" || hostHeader != $"issuer-name.invalid:{port}")
 
 Console.WriteLine("PASS OIDC transport connects through the configured host while preserving the issuer request host");
 
+using var key = RSA.Create(2048);
+var certificateRequest = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+var subjectAlternativeNames = new SubjectAlternativeNameBuilder();
+subjectAlternativeNames.AddDnsName("localhost");
+certificateRequest.CertificateExtensions.Add(subjectAlternativeNames.Build());
+using var certificate = certificateRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+using var tlsListener = new TcpListener(IPAddress.Loopback, 0);
+tlsListener.Start();
+var tlsPort = ((IPEndPoint)tlsListener.LocalEndpoint).Port;
+var tlsAcceptedHost = ServeOneTlsRequestAsync(tlsListener, certificate);
+var tlsBuilder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
+tlsBuilder.Configuration["OMNY_OIDC_CONNECT_HOST"] = "127.0.0.1";
+tlsBuilder.Configuration["OMNY_OIDC_ALLOW_LOOPBACK_TLS"] = "true";
+tlsBuilder.AddOmnyAspNetCore();
+await using var tlsApp = tlsBuilder.Build();
+var tlsClient = tlsApp.Services.GetRequiredService<IHttpClientFactory>().CreateClient("omny-oidc");
+var tlsBody = await tlsClient.GetStringAsync($"https://localhost:{tlsPort}/.well-known/openid-configuration");
+var tlsHost = await tlsAcceptedHost;
+if (tlsBody != "ok" || tlsHost != $"localhost:{tlsPort}")
+    throw new InvalidOperationException($"Loopback TLS OIDC transport failed: {tlsHost}, {tlsBody}.");
+
+Console.WriteLine("PASS OIDC transport permits untrusted TLS only when the issuer host is loopback");
+
 static async Task<string?> ServeOneRequestAsync(TcpListener listener)
 {
     using var client = await listener.AcceptTcpClientAsync();
@@ -38,6 +65,32 @@ static async Task<string?> ServeOneRequestAsync(TcpListener listener)
     }
     if (requestLine is null)
         throw new InvalidOperationException("No HTTP request arrived at the configured OIDC connect host.");
+
+    var response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    await stream.WriteAsync(response);
+    return host;
+}
+
+static async Task<string?> ServeOneTlsRequestAsync(TcpListener listener, X509Certificate2 certificate)
+{
+    using var client = await listener.AcceptTcpClientAsync();
+    await using var stream = new SslStream(client.GetStream());
+    await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+    {
+        ServerCertificate = certificate,
+        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+        CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+    });
+    using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+    var requestLine = await reader.ReadLineAsync();
+    string? host = null;
+    while (await reader.ReadLineAsync() is { Length: > 0 } line)
+    {
+        if (line.StartsWith("Host: ", StringComparison.OrdinalIgnoreCase))
+            host = line[6..].Trim();
+    }
+    if (requestLine is null)
+        throw new InvalidOperationException("No HTTPS request arrived at the configured OIDC connect host.");
 
     var response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
     await stream.WriteAsync(response);

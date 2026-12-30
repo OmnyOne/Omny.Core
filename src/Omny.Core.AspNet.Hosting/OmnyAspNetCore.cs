@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -39,11 +41,16 @@ public static class OmnyAspNetCore
                 new SourceGeneratorLambdaJsonSerializer<OmnyLambdaHttpApiJsonSerializerContext>(), _ => { });
         var allowLoopback = builder.Environment.IsDevelopment()
             || bool.TryParse(config["OMNY_OIDC_ALLOW_LOOPBACK_HTTP"], out var configuredLoopback) && configuredLoopback;
+        var allowLoopbackTls = bool.TryParse(config["OMNY_OIDC_ALLOW_LOOPBACK_TLS"], out var configuredLoopbackTls)
+            && configuredLoopbackTls;
         services.AddSingleton(options);
         var oidcConnectHost = config["OMNY_OIDC_CONNECT_HOST"];
         services.AddHttpClient("omny-oidc").ConfigurePrimaryHttpMessageHandler(() =>
         {
             var handler = new SocketsHttpHandler();
+            if (allowLoopbackTls)
+                handler.SslOptions.RemoteCertificateValidationCallback = (sender, certificate, _, _) =>
+                    certificate is not null && sender is SslStream stream && IsLoopbackHost(stream.TargetHostName);
             if (!string.IsNullOrWhiteSpace(oidcConnectHost))
                 handler.ConnectCallback = async (context, cancellationToken) =>
                 {
@@ -245,6 +252,10 @@ public static class OmnyAspNetCore
         }));
         return app.MapOmnyApis(authenticateTenant: sessions.AuthenticateAsync);
     }
+
+    private static bool IsLoopbackHost(string host) =>
+        string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+        || IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
 }
 
 public sealed record OmnyConfigurationDatabase(ISql Sql);
