@@ -150,6 +150,8 @@ internal static class OmnyDeploymentPipeline
             throw new InvalidOperationException("The frontend must be a publishable C# static-web project.");
         var uiProject = ResolveProject(ui.ProjectPath, resource.AppHostDirectory);
         var uiPublish = Path.Combine(outputRoot, "ui-publish");
+        // Publish adds to this directory, so files from earlier builds would be uploaded again.
+        if (Directory.Exists(uiPublish)) Directory.Delete(uiPublish, recursive: true);
         await RunAsync(context, "dotnet", ["publish", uiProject, "--configuration", "Release", "--output", uiPublish],
             applicationRoot, null, $"Publish frontend '{ui.Name}'.");
         var publishedUi = Path.Combine(uiPublish, "wwwroot");
