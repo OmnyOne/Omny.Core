@@ -59,6 +59,12 @@ internal static class OmnyDeploymentPipeline
 
         if (definition.DatabaseMode != OmnyDeploymentDatabaseMode.None && postgres is null)
             throw new ArgumentException("PostgresOptions are required unless DatabaseMode is None.", nameof(postgres));
+        if (definition.IdentityMode == OmnyDeploymentIdentityMode.Managed && definition.Target != OmnyDeploymentTarget.Aws)
+            throw new ArgumentException("Managed Cognito identity is available for AWS deployments; use an external identity for emulators.", nameof(definition));
+        if (definition.CognitoDomainPrefix is { } domainPrefix
+            && !System.Text.RegularExpressions.Regex.IsMatch(domainPrefix,
+                "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            throw new ArgumentException("CognitoDomainPrefix must be a lowercase DNS label of at most 63 characters.", nameof(definition));
 
         var resource = new OmnyDeploymentResource($"{applicationName}-deployment", applicationName,
             definition, applications, appHostDirectory, traceSamplingRate, postgres);
@@ -184,7 +190,8 @@ internal static class OmnyDeploymentPipeline
             uiDirectory, backendOutputs.ToArray(), routes, resource.Definition.BackendMemoryMb,
             resource.Definition.BackendTimeoutSeconds, resource.Definition.Environment,
             resource.Definition.EnvironmentReferences, resource.Definition.DatabaseMode.ToString().ToLowerInvariant(),
-            resource.Postgres?.DbName ?? "app", migrationFiles.Select(Path.GetFileName).ToArray()!);
+            resource.Postgres?.DbName ?? "app", migrationFiles.Select(Path.GetFileName).ToArray()!,
+            resource.Definition.IdentityMode.ToString().ToLowerInvariant(), resource.Definition.CognitoDomainPrefix);
         var manifestPath = Path.Combine(outputRoot, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
@@ -225,7 +232,8 @@ internal static class OmnyDeploymentPipeline
             ["OMNY_PULUMI_CONFIG_FILE"] = configFile,
             ["AWS_REGION"] = resource.Definition.Region,
             ["AWS_DEFAULT_REGION"] = resource.Definition.Region,
-            ["OMNY_DEPLOY_DATABASE_MODE"] = resource.Definition.DatabaseMode.ToString().ToLowerInvariant()
+            ["OMNY_DEPLOY_DATABASE_MODE"] = resource.Definition.DatabaseMode.ToString().ToLowerInvariant(),
+            ["OMNY_DEPLOY_IDENTITY_MODE"] = resource.Definition.IdentityMode.ToString().ToLowerInvariant()
         };
         if (resource.Definition.Target == OmnyDeploymentTarget.Floci)
         {
@@ -307,7 +315,8 @@ internal static class OmnyDeploymentPipeline
     private sealed record DeploymentManifest(string ApplicationName, string Region, string Target,
         double TraceSamplingRate, string UiDirectory, DeploymentBackend[] Backends, DeploymentRoute[] Routes,
         int BackendMemoryMb, int BackendTimeoutSeconds, Dictionary<string, string> Environment,
-        Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts);
+        Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts,
+        string IdentityMode, string? CognitoDomainPrefix);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 

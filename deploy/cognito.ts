@@ -9,13 +9,24 @@ export type CognitoApplication = {
     loginUrl: pulumi.Output<string>;
 };
 
-export function addCognitoApplication(publicDomain: pulumi.Input<string>, domainPrefix: string,
-    stack: string): CognitoApplication {
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domainPrefix))
-        throw new Error("cognitoDomainPrefix must be a lowercase DNS label of at most 63 characters.");
+export function addCognitoApplication(publicDomain: pulumi.Input<string>, domainPrefix: pulumi.Input<string>,
+    stack: string, applicationName?: string, provider?: aws.Provider): CognitoApplication {
+    const validateDomainPrefix = (prefix: string) => {
+        if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(prefix))
+            throw new Error("cognitoDomainPrefix must be a lowercase DNS label of at most 63 characters.");
+        return prefix;
+    };
+    const prefix = typeof domainPrefix === "string"
+        ? validateDomainPrefix(domainPrefix)
+        : pulumi.output(domainPrefix).apply(validateDomainPrefix);
+    const name = (suffix: string) => applicationName ? `${applicationName}-${suffix}` : suffix;
+    const physicalName = (suffix: string) => (applicationName
+        ? `${applicationName}-${stack}-${suffix}`
+        : `omny-${stack}${suffix === "browser" ? "-browser" : ""}`)
+        .slice(0, 128).replace(/-+$/g, "");
 
-    const pool = new aws.cognito.UserPool("login-pool", {
-        name: `omny-${stack}`,
+    const pool = new aws.cognito.UserPool(name("login-pool"), {
+        name: physicalName("login"),
         usernameAttributes: ["email"],
         autoVerifiedAttributes: ["email"],
         accountRecoverySetting: { recoveryMechanisms: [{ name: "verified_email", priority: 1 }] },
@@ -28,9 +39,9 @@ export function addCognitoApplication(publicDomain: pulumi.Input<string>, domain
             temporaryPasswordValidityDays: 7
         },
         deletionProtection: ["prod", "production"].includes(stack.toLowerCase()) ? "ACTIVE" : "INACTIVE"
-    });
-    const client = new aws.cognito.UserPoolClient("login-client", {
-        name: `omny-${stack}-browser`,
+    }, { provider });
+    const client = new aws.cognito.UserPoolClient(name("login-client"), {
+        name: physicalName("browser"),
         userPoolId: pool.id,
         generateSecret: false,
         enableTokenRevocation: true,
@@ -41,17 +52,17 @@ export function addCognitoApplication(publicDomain: pulumi.Input<string>, domain
         callbackUrls: [pulumi.interpolate`https://${publicDomain}/auth/oidc/callback`],
         logoutUrls: [pulumi.interpolate`https://${publicDomain}/`],
         supportedIdentityProviders: ["COGNITO"]
-    });
-    const domain = new aws.cognito.UserPoolDomain("login-domain", {
-        domain: domainPrefix,
+    }, { provider });
+    const domain = new aws.cognito.UserPoolDomain(name("login-domain"), {
+        domain: prefix,
         userPoolId: pool.id
-    });
-    const region = aws.getRegionOutput().region;
+    }, { provider });
+    const region = aws.getRegionOutput({}, provider ? { provider } : undefined).region;
     return {
         pool,
         client,
         domain,
         issuer: pulumi.interpolate`https://cognito-idp.${region}.amazonaws.com/${pool.id}`,
-        loginUrl: pulumi.interpolate`https://${domainPrefix}.auth.${region}.amazoncognito.com`
+        loginUrl: pulumi.interpolate`https://${prefix}.auth.${region}.amazoncognito.com`
     };
 }

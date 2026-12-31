@@ -46,6 +46,33 @@ if (operation !== "destroy-preview" && operation !== "destroy") {
         if (databasePassword.status !== 0)
             run("config", "set", "--stack", stack, "--secret", "databasePassword", randomBytes(32).toString("hex"));
     }
+    if ((process.env.OMNY_DEPLOY_IDENTITY_MODE ?? "managed") === "managed") {
+        const configuredBootstrapEnabled = invoke(["config", "get", "--stack", stack, "bootstrapEnabled"], {
+            encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]
+        });
+        const requestedBootstrapEnabled = process.env.OMNY_DEPLOY_BOOTSTRAP_ENABLED?.toLowerCase();
+        let bootstrapEnabled = configuredBootstrapEnabled.status === 0
+            ? configuredBootstrapEnabled.stdout.trim() === "true"
+            : true;
+        if (requestedBootstrapEnabled === "false") {
+            bootstrapEnabled = false;
+            run("config", "set", "--stack", stack, "bootstrapEnabled", "false");
+            const existingToken = invoke(["config", "get", "--stack", stack, "bootstrapToken"], {
+                stdio: ["ignore", "ignore", "ignore"]
+            });
+            if (existingToken.status === 0)
+                run("config", "rm", "--stack", stack, "bootstrapToken");
+        } else if (requestedBootstrapEnabled === "true" || configuredBootstrapEnabled.status !== 0) {
+            bootstrapEnabled = true;
+            run("config", "set", "--stack", stack, "bootstrapEnabled", "true");
+        }
+
+        const bootstrapToken = invoke(["config", "get", "--stack", stack, "bootstrapToken"], {
+            stdio: ["ignore", "ignore", "ignore"]
+        });
+        if (bootstrapEnabled && bootstrapToken.status !== 0)
+            run("config", "set", "--stack", stack, "--secret", "bootstrapToken", randomBytes(32).toString("base64url"));
+    }
 }
 if (operation === "destroy") {
     const appName = process.env.OMNY_APPLICATION_NAME;
@@ -56,6 +83,19 @@ if (operation === "destroy") {
     run("destroy", "--stack", stack, "--preview-only", "--diff", ...refresh, ...process.argv.slice(3));
 } else if (operation === "up") {
     run("up", "--stack", stack, "--yes", ...refresh, ...process.argv.slice(3));
+    if (process.env.OMNY_DEPLOY_TARGET === "aws"
+        && (process.env.OMNY_DEPLOY_IDENTITY_MODE ?? "managed") === "managed") {
+        const outputs = invoke(["stack", "output", "--json", "--stack", stack], { encoding: "utf8" });
+        if (outputs.status !== 0) throw new Error("Could not read deployment outputs after the first apply.");
+        const domain = new URL(JSON.parse(outputs.stdout).entrypoint).hostname;
+        const current = invoke(["config", "get", "--stack", stack, "publicDomain"], {
+            encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]
+        });
+        if (current.status !== 0 || current.stdout.trim() !== domain) {
+            run("config", "set", "--stack", stack, "publicDomain", domain);
+            run("up", "--stack", stack, "--yes", ...refresh, ...process.argv.slice(3));
+        }
+    }
 } else {
     run("preview", "--stack", stack, "--diff", ...refresh, ...process.argv.slice(3));
 }

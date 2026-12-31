@@ -5,8 +5,8 @@ const endpoint = required("OMNY_COGNITO_ENDPOINT").replace(/\/$/, "");
 const outputPath = required("OMNY_COGNITO_CONFIG_FILE");
 const callbackUrl = required("OMNY_OIDC_CALLBACK_URL");
 const region = process.env.AWS_REGION ?? "us-east-1";
-const poolName = "omny-local";
-const clientName = "omny-local-browser";
+const poolName = process.env.OMNY_COGNITO_POOL_NAME ?? "omny-local";
+const clientName = process.env.OMNY_COGNITO_CLIENT_NAME ?? `${poolName}-browser`;
 
 let pools = await retryUntilReady("Cognito API", () => cognito("ListUserPools", { MaxResults: 60 }));
 let pool = pools.UserPools?.find(candidate => candidate.Name === poolName);

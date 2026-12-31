@@ -4,6 +4,7 @@ import { extname, join, relative, resolve, sep } from "node:path";
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
+import { addCognitoApplication } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
 
 type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
@@ -23,10 +24,13 @@ type DeploymentManifest = {
     DatabaseMode: "managed" | "external" | "none";
     DatabaseName: string;
     DatabaseScripts: string[];
+    IdentityMode: "managed" | "external" | "none";
+    CognitoDomainPrefix?: string;
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as DeploymentManifest;
+const target = manifest.Target;
 if (manifest.Target !== "aws" && manifest.Target !== "floci")
     throw new Error("The deployment manifest target must be aws or floci.");
 if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(manifest.ApplicationName) || manifest.ApplicationName.length > 48)
@@ -35,10 +39,13 @@ if (manifest.Backends.length < 1 || manifest.Routes.filter(route => route.Fronte
     throw new Error("The deployment manifest must contain at least one backend and exactly one frontend.");
 if (!(manifest.DatabaseMode === "managed" || manifest.DatabaseMode === "external" || manifest.DatabaseMode === "none"))
     throw new Error("The deployment manifest DatabaseMode must be managed, external, or none.");
+if (!(manifest.IdentityMode === "managed" || manifest.IdentityMode === "external" || manifest.IdentityMode === "none"))
+    throw new Error("The deployment manifest IdentityMode must be managed, external, or none.");
+if (manifest.IdentityMode === "managed" && target !== "aws")
+    throw new Error("Managed Cognito identity is available for AWS deployments; use an external identity for emulators.");
 if (manifest.DatabaseMode !== "none" && !/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(manifest.DatabaseName))
     throw new Error("The deployment database name must be a PostgreSQL identifier of at most 63 characters.");
 
-const target = manifest.Target;
 const region = manifest.Region;
 const appName = manifest.ApplicationName;
 const stackName = pulumi.getStack();
@@ -82,6 +89,20 @@ const managedDatabase = manifest.DatabaseMode === "managed"
     ? addManagedPostgres(appName, target, manifest.DatabaseName, config.get("databaseUsername") ?? "omny",
         config.requireSecret("databasePassword"), provider)
     : undefined;
+const managedIdentity = manifest.IdentityMode === "managed";
+const publicDomain = config.get("publicDomain") ?? `${appName}.invalid`;
+const configuredCognitoPrefix = manifest.CognitoDomainPrefix ?? config.get("cognitoDomainPrefix");
+const generatedCognitoPrefix = managedIdentity && !configuredCognitoPrefix
+    ? aws.getCallerIdentityOutput({}, { provider }).accountId.apply(accountId => {
+        const suffix = `-${accountId}`;
+        const stem = `${appName}-${stackName}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+        return `${stem.slice(0, 63 - suffix.length).replace(/-+$/g, "")}${suffix}`;
+    })
+    : undefined;
+const cognito = managedIdentity
+    ? addCognitoApplication(publicDomain, configuredCognitoPrefix ?? generatedCognitoPrefix!, stackName, appName, provider)
+    : undefined;
+const bootstrapToken = managedIdentity ? config.getSecret("bootstrapToken") : undefined;
 
 const name = (value: string) => `${appName}-${value}`;
 const s3Bucket = new aws.s3.BucketV2(name("ui"), {
@@ -228,6 +249,11 @@ export const uiBucketName = s3Bucket.bucket;
 export const entrypoint = pulumi.interpolate`https://${distribution.domainName}`;
 export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.api.apiEndpoint]));
 export const backendNames = backendResources.map(item => item.function.name);
+export const cognitoUserPoolId = cognito?.pool.id;
+export const cognitoClientId = cognito?.client.id;
+export const cognitoIssuer = cognito?.issuer;
+export const cognitoLoginUrl = cognito?.loginUrl;
+export const cognitoDomainPrefix = cognito?.domain.domain;
 
 function createBackend(backend: DeploymentBackend) {
     const safe = backend.Name.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
@@ -268,6 +294,15 @@ function createBackend(backend: DeploymentBackend) {
             OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
         } : {})
     };
+    if (cognito) {
+        environment.OMNY_DEFAULT_OIDC_ISSUER = cognito.issuer;
+        environment.OMNY_DEFAULT_OIDC_AUDIENCE = cognito.client.id;
+        environment.OMNY_OIDC_CLIENT_ID = cognito.client.id;
+        environment.OMNY_OIDC_CALLBACK_URL = `https://${publicDomain}/auth/oidc/callback`;
+        environment.OMNY_OIDC_LOGIN_URL = cognito.loginUrl;
+        environment.OMNY_OIDC_LOGOUT_URL = `https://${publicDomain}/`;
+        if (bootstrapToken) environment.OMNY_INITIAL_TENANT_BOOTSTRAP_TOKEN = bootstrapToken;
+    }
     if (managedDatabase) {
         environment.OMNY_DATABASE = managedDatabase.connectionString;
         environment.OMNY_DB_NAME = manifest.DatabaseName;

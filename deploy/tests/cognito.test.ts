@@ -14,9 +14,9 @@ pulumi.runtime.setMocks({
         : {}
 }, "omny-test", "dev", false);
 
-test("default Cognito application provisions a PKCE public client for the public callback", () => {
+test("app-scoped Cognito provisions a PKCE public client for the public callback", () => {
     resources.length = 0;
-    const application = addCognitoApplication("book.example.test", "omny-book-dev", "dev");
+    const application = addCognitoApplication("book.example.test", "core-sample-dev", "dev", "core-sample");
 
     return Promise.all([application.pool.id.promise(), application.client.id.promise(), application.domain.id.promise()])
         .then(() => {
@@ -33,18 +33,20 @@ test("default Cognito application provisions a PKCE public client for the public
             assert.deepEqual(client.inputs.allowedOauthScopes, ["email", "openid", "profile"]);
             assert.deepEqual(client.inputs.callbackUrls, ["https://book.example.test/auth/oidc/callback"]);
             assert.deepEqual(client.inputs.logoutUrls, ["https://book.example.test/"]);
-            assert.equal(domain.inputs.domain, "omny-book-dev");
+            assert.equal(domain.inputs.domain, "core-sample-dev");
+            assert.equal(pool.inputs.name, "core-sample-dev-login");
+            assert.equal(client.inputs.name, "core-sample-dev-browser");
         });
 });
 
 test("production Cognito pool deletion is protected and invalid domain prefixes are rejected", () => {
     resources.length = 0;
-    const application = addCognitoApplication("book.example.test", "omny-book-production", "production");
+    const application = addCognitoApplication("book.example.test", "core-sample-production", "production", "core-sample");
     return application.pool.id.promise().then(() => {
         assert.equal(resources.find(resource => resource.type === "aws:cognito/userPool:UserPool")?.inputs.deletionProtection, "ACTIVE");
 
         const resourceCount = resources.length;
-        assert.throws(() => addCognitoApplication("book.example.test", "invalid_prefix", "dev"), /DNS label/);
+        assert.throws(() => addCognitoApplication("book.example.test", "invalid_prefix", "dev", "core-sample"), /DNS label/);
         assert.equal(resources.length, resourceCount);
     });
 });

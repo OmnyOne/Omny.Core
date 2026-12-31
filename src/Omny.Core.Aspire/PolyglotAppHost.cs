@@ -23,6 +23,13 @@ public enum OmnyDeploymentDatabaseMode
     None
 }
 
+public enum OmnyDeploymentIdentityMode
+{
+    Managed,
+    External,
+    None
+}
+
 [AspireDto]
 public sealed class OmnyApplicationDefinition
 {
@@ -62,6 +69,8 @@ public sealed class OmnyDeploymentDefinition
 {
     public OmnyDeploymentTarget Target { get; init; } = OmnyDeploymentTarget.Floci;
     public OmnyDeploymentDatabaseMode DatabaseMode { get; init; } = OmnyDeploymentDatabaseMode.Managed;
+    public OmnyDeploymentIdentityMode IdentityMode { get; init; } = OmnyDeploymentIdentityMode.External;
+    public string? CognitoDomainPrefix { get; init; }
     public string Region { get; init; } = "ca-central-1";
     public string ApplicationRoot { get; init; } = "";
     public string CoreRoot { get; init; } = "";
