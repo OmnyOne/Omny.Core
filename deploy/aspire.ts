@@ -5,12 +5,12 @@ import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import { uiCacheControl } from "./cache.ts";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
-import { addCognitoApplication } from "./cognito.ts";
+import { addCognitoApplication, generateCognitoDomainPrefix } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
 import { addEventDelivery, lambdaLogGroup } from "./events.ts";
 import { lambdaAlarms } from "./monitoring.ts";
 import { addFunctionUrl } from "./function-url.ts";
-import { NeonDatabase, npgsqlConnectionString } from "./neon.ts";
+import { defaultNeonPgVersion, NeonDatabase, npgsqlConnectionString } from "./neon.ts";
 
 type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
 type DeploymentBackend = { Name: string; Patterns: string[]; ArtifactDirectory: string };
@@ -121,6 +121,7 @@ const neonDatabase = manifest.DatabaseMode === "neon" ? new NeonDatabase(`${appN
     branchName: stackName,
     databaseName: "neondb",
     roleName: "neondb_owner",
+    pgVersion: Number(process.env.OMNY_NEON_PG_VERSION ?? defaultNeonPgVersion),
     pooled: true,
     minCu: 0.25,
     maxCu: 1,
@@ -132,11 +133,8 @@ const managedIdentity = manifest.IdentityMode === "managed";
 const publicDomain = config.get("publicDomain") ?? `${appName}.invalid`;
 const configuredCognitoPrefix = manifest.CognitoDomainPrefix ?? config.get("cognitoDomainPrefix");
 const generatedCognitoPrefix = managedIdentity && !configuredCognitoPrefix
-    ? aws.getCallerIdentityOutput({}, { provider }).accountId.apply(accountId => {
-        const suffix = `-${accountId}`;
-        const stem = `${appName}-${stackName}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-        return `${stem.slice(0, 63 - suffix.length).replace(/-+$/g, "")}${suffix}`;
-    })
+    ? aws.getCallerIdentityOutput({}, { provider }).accountId.apply(accountId =>
+        generateCognitoDomainPrefix(appName, stackName, accountId))
     : undefined;
 const cognito = managedIdentity
     ? addCognitoApplication(publicDomain, configuredCognitoPrefix ?? generatedCognitoPrefix!, stackName, appName, provider)

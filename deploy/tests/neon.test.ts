@@ -11,6 +11,7 @@ const inputs: NeonDatabaseInputs = {
     branchName: "omny-ci",
     databaseName: "neondb",
     roleName: "neondb_owner",
+    pgVersion: 19,
     pooled: true,
     minCu: 0.25,
     maxCu: 2,

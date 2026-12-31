@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as pulumi from "@pulumi/pulumi";
-import { addCognitoApplication } from "../cognito.ts";
+import { addCognitoApplication, generateCognitoDomainPrefix } from "../cognito.ts";
 
 const resources: Array<{ type: string; name: string; inputs: Record<string, unknown> }> = [];
 pulumi.runtime.setMocks({
@@ -49,4 +49,10 @@ test("production Cognito pool deletion is protected and invalid domain prefixes 
         assert.throws(() => addCognitoApplication("book.example.test", "invalid_prefix", "dev", "core-sample"), /DNS label/);
         assert.equal(resources.length, resourceCount);
     });
+});
+
+test("generated sign-in domains avoid the words that Cognito reserves", () => {
+    assert.match(generateCognitoDomainPrefix("sample-app", "sample-app-aws", "123456789012"), /^sample-app-[0-9a-f]{10}$/);
+    assert.match(generateCognitoDomainPrefix("cognito", "aws", "123456789012"), /^login-[0-9a-f]{10}$/);
+    assert.ok(generateCognitoDomainPrefix("a".repeat(48), "b".repeat(48), "123456789012").length <= 63);
 });

@@ -4,7 +4,7 @@ import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 import { addEventDelivery, lambdaLogGroup } from "./events.js";
 import { lambdaAlarms } from "./monitoring.js";
-import { NeonDatabase, npgsqlConnectionString } from "./neon.js";
+import { defaultNeonPgVersion, NeonDatabase, npgsqlConnectionString } from "./neon.js";
 import { addCognitoApplication } from "./cognito.js";
 import { apiOriginId, apiOriginsForRoutes, cloudFrontApiRouteTarget, parseApiOriginEndpoints } from "./origins.js";
 
@@ -222,6 +222,7 @@ function provisionNeonDatabase() {
         branchName,
         databaseName: config.get("neonDatabaseName") ?? "neondb",
         roleName: config.get("neonRoleName") ?? "neondb_owner",
+        pgVersion: config.getNumber("neonPgVersion") ?? defaultNeonPgVersion,
         pooled: true,
         minCu: config.getNumber("neonMinCu") ?? 0.25,
         maxCu: config.getNumber("neonMaxCu") ?? 2,

@@ -1,5 +1,6 @@
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
+import { createHash } from "node:crypto";
 
 export type CognitoApplication = {
     pool: aws.cognito.UserPool;
@@ -8,6 +9,14 @@ export type CognitoApplication = {
     issuer: pulumi.Output<string>;
     loginUrl: pulumi.Output<string>;
 };
+
+/** Builds a region-wide unique sign-in domain. Cognito rejects names that contain its reserved words. */
+export function generateCognitoDomainPrefix(applicationName: string, stack: string, accountId: string) {
+    const suffix = createHash("sha256").update(`${accountId}/${applicationName}/${stack}`).digest("hex").slice(0, 10);
+    const stem = (stack.startsWith(applicationName) ? stack : `${applicationName}-${stack}`).toLowerCase()
+        .replace(/aws|amazon|cognito/g, "").replace(/[^a-z0-9]+/g, "-").slice(0, 63 - suffix.length - 1).replace(/^-+|-+$/g, "");
+    return stem ? `${stem}-${suffix}` : `login-${suffix}`;
+}
 
 export function addCognitoApplication(publicDomain: pulumi.Input<string>, domainPrefix: pulumi.Input<string>,
     stack: string, applicationName?: string, provider?: aws.Provider): CognitoApplication {

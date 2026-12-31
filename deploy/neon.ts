@@ -1,6 +1,8 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as dynamic from "@pulumi/pulumi/dynamic/index.js";
 
+export const defaultNeonPgVersion = 19;
+
 export type NeonDatabaseInputs = {
     apiKey: string;
     orgId: string;
@@ -10,6 +12,8 @@ export type NeonDatabaseInputs = {
     parentBranchId?: string;
     databaseName: string;
     roleName: string;
+    /** Major version. Neon cannot upgrade a project in place, so changing it replaces the database. */
+    pgVersion: number;
     pooled: boolean;
     minCu: number;
     maxCu: number;
@@ -121,6 +125,7 @@ export function createNeonProvider(fetcher?: Fetcher):
             for (const field of ["apiKey", "orgId", "regionId", "projectName", "branchName", "databaseName", "roleName"] as const)
                 if (typeof news[field] !== "string" || !news[field].trim())
                     failures.push({ property: field, reason: "A non-empty value is required." });
+            if (!Number.isInteger(news.pgVersion)) failures.push({ property: "pgVersion", reason: "A major version is required." });
             if (!(news.minCu > 0)) failures.push({ property: "minCu", reason: "minCu must be greater than zero." });
             if (news.maxCu < news.minCu) failures.push({ property: "maxCu", reason: "maxCu must be at least minCu." });
             if (news.suspendTimeoutSeconds < 0 && news.suspendTimeoutSeconds !== -1)
@@ -137,13 +142,15 @@ export function createNeonProvider(fetcher?: Fetcher):
 
                 let project: Json | undefined = matches[0];
                 let createdProject = false;
+                if (project && project.pg_version !== undefined && project.pg_version !== inputs.pgVersion)
+                    throw new Error(`Neon project '${inputs.projectName}' runs PostgreSQL ${String(project.pg_version)}, not ${inputs.pgVersion}.`);
                 if (!project) {
                     const result = await request(inputs.apiKey, "/projects", "POST", {
                         project: {
                             name: inputs.projectName,
                             org_id: inputs.orgId,
                             region_id: inputs.regionId,
-                            pg_version: 18,
+                            pg_version: inputs.pgVersion,
                             default_endpoint_settings: {
                                 autoscaling_limit_min_cu: inputs.minCu,
                                 autoscaling_limit_max_cu: inputs.maxCu,
@@ -217,7 +224,7 @@ export function createNeonProvider(fetcher?: Fetcher):
 
         async diff(_id, olds, news) {
             const replace = ["orgId", "regionId", "projectName", "branchName", "parentBranchId", "databaseName", "roleName",
-                "pooled", "minCu", "maxCu", "suspendTimeoutSeconds", "deleteProjectOnDestroy"] as const;
+                "pgVersion", "pooled", "minCu", "maxCu", "suspendTimeoutSeconds", "deleteProjectOnDestroy"] as const;
             const replaces = replace.filter(field => olds[field] !== news[field]);
             return {
                 changes: replaces.length > 0 || olds.apiKey !== news.apiKey,

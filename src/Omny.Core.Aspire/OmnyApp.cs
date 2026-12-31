@@ -204,7 +204,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         IResourceBuilder<PostgresServerResource>? server = null;
         if (external is null)
         {
-            server = builder.AddPostgres("postgres").WithImageTag("18.3");
+            server = builder.AddPostgres("postgres").WithImageTag("19");
             database = server.AddDatabase("omny-db", name);
             if (platformName is not null)
                 platformDatabase = server.AddDatabase("omny-platform-db", platformName);
