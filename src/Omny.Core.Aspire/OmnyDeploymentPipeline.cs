@@ -58,6 +58,8 @@ internal static class OmnyDeploymentPipeline
 
         if (definition.DatabaseMode != OmnyDeploymentDatabaseMode.None && postgres is null)
             throw new ArgumentException("PostgresOptions are required unless DatabaseMode is None.", nameof(postgres));
+        if (definition.DatabaseMode == OmnyDeploymentDatabaseMode.Neon && definition.Target != OmnyDeploymentTarget.Aws)
+            throw new ArgumentException("Neon databases are available for AWS deployments; use a managed database for emulators.", nameof(definition));
         if (definition.IdentityMode == OmnyDeploymentIdentityMode.Managed && definition.Target != OmnyDeploymentTarget.Aws)
             throw new ArgumentException("Managed Cognito identity is available for AWS deployments; use an external identity for emulators.", nameof(definition));
         if (definition.CognitoDomainPrefix is { } domainPrefix
@@ -186,7 +188,7 @@ internal static class OmnyDeploymentPipeline
             resource.Postgres?.DbName ?? "app", migrationFiles.Select(Path.GetFileName).ToArray()!,
             resource.Definition.IdentityMode.ToString().ToLowerInvariant(), resource.Definition.CognitoDomainPrefix,
             architecture == OmnyDeploymentArchitecture.X64 ? "x86_64" : "arm64", resource.Definition.EventBackend,
-            resource.Definition.EmailFrom, resource.Definition.EmailRegion);
+            resource.Definition.EmailFrom, resource.Definition.EmailRegion, resource.Definition.AlertEmail);
         var manifestPath = Path.Combine(outputRoot, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
@@ -315,7 +317,7 @@ internal static class OmnyDeploymentPipeline
         int BackendMemoryMb, int BackendTimeoutSeconds, Dictionary<string, string> Environment,
         Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts,
         string IdentityMode, string? CognitoDomainPrefix, string Architecture, string? EventBackend,
-        string? EmailFrom, string? EmailRegion);
+        string? EmailFrom, string? EmailRegion, string? AlertEmail);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createNeonProvider, type NeonDatabaseInputs } from "../neon.ts";
+import { createNeonProvider, npgsqlConnectionString, type NeonDatabaseInputs } from "../neon.ts";
 
 const inputs: NeonDatabaseInputs = {
     apiKey: "test-neon-key",
@@ -115,4 +115,11 @@ test("Neon resource rolls back a project when branch provisioning fails", async 
 
     await assert.rejects(provider.create(inputs), /ended with status failed/);
     assert.equal(calls.at(-1), "DELETE /api/v2/projects/project_test");
+});
+
+test("the Neon URI becomes settings that Npgsql accepts", () => {
+    assert.equal(npgsqlConnectionString("postgresql://owner:npg_abc123@ep-one-pooler.example.test/neondb?sslmode=require&channel_binding=require"),
+        "Host=ep-one-pooler.example.test;Database=neondb;Username=owner;Password=npg_abc123;SSL Mode=VerifyFull");
+    assert.equal(npgsqlConnectionString("postgresql://owner:a%3Bb%22c@db.example.test:6432/app"),
+        'Host=db.example.test;Port=6432;Database=app;Username=owner;Password="a;b""c";SSL Mode=VerifyFull');
 });

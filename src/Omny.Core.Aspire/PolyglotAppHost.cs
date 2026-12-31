@@ -18,9 +18,13 @@ public enum OmnyDeploymentTarget
 
 public enum OmnyDeploymentDatabaseMode
 {
+    /// <summary>Private PostgreSQL in its own network, with a NAT gateway for outbound calls. Has a fixed monthly cost on AWS.</summary>
     Managed,
+    /// <summary>A connection string supplied by the host.</summary>
     External,
-    None
+    None,
+    /// <summary>A Neon project owned by the stack. Needs no private network and scales to zero.</summary>
+    Neon
 }
 
 public enum OmnyDeploymentIdentityMode
@@ -93,6 +97,8 @@ public sealed class OmnyDeploymentDefinition
     public string? EmailFrom { get; init; }
     /// <summary>Region that holds the verified sender. Defaults to the deployment region.</summary>
     public string? EmailRegion { get; init; }
+    /// <summary>Receives alarm notifications. AWS sends this address a confirmation link first.</summary>
+    public string? AlertEmail { get; init; }
     public Dictionary<string, string> Environment { get; init; } = [];
     public Dictionary<string, string> EnvironmentReferences { get; init; } = [];
 }

@@ -252,6 +252,21 @@ export function createNeonProvider(fetcher?: Fetcher):
     };
 }
 
+/** Npgsql reads key/value settings, not the URI that the Neon API returns. */
+export function npgsqlConnectionString(uri: string) {
+    const url = new URL(uri);
+    const settings = {
+        Host: url.hostname,
+        ...(url.port ? { Port: url.port } : {}),
+        Database: decodeURIComponent(url.pathname.slice(1)),
+        Username: decodeURIComponent(url.username),
+        Password: decodeURIComponent(url.password),
+        "SSL Mode": "VerifyFull"
+    };
+    return Object.entries(settings).map(([key, value]) =>
+        `${key}=${/^[\w.-]+$/.test(value) ? value : `"${value.replaceAll('"', '""')}"`}`).join(";");
+}
+
 export class NeonDatabase extends dynamic.Resource {
     declare readonly projectId: pulumi.Output<string>;
     declare readonly defaultBranchId: pulumi.Output<string>;

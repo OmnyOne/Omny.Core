@@ -224,10 +224,16 @@ await recovery.HandleAsync(new(Logs: new(Compress(JsonSerializer.SerializeToUtf8
     logEvents = new[] { new { message = LambdaOutboxRecovery.Message(strandedSource, "send_failed") } }
 })))), lambdaContext);
 Check(lambdaTransport.Sent.Contains(stranded.Id), "Log-driven recovery did not send the stranded event.");
-var scheduled = envelope with { Id = Guid.NewGuid(), SourceId = Guid.NewGuid().ToString("D") };
-await events.CommitAsync(tenant, scheduled, (_, _) => ValueTask.CompletedTask);
 await recovery.HandleAsync(new(Recover: true), lambdaContext);
-Check(lambdaTransport.Sent.Contains(scheduled.Id), "Scheduled recovery did not send the pending event.");
+var sweepLines = lambdaContext.Lines.Count;
+await recovery.HandleAsync(new(Recover: true), lambdaContext);
+Check(lambdaContext.Lines.Count == sweepLines, "A sweep that found nothing raised an alert.");
+var missed = Enumerable.Range(0, 23).Select(_ => envelope with { Id = Guid.NewGuid(), SourceId = Guid.NewGuid().ToString("D") }).ToArray();
+foreach (var item in missed)
+    await events.CommitAsync(tenant, item, (_, _) => ValueTask.CompletedTask);
+await recovery.HandleAsync(new(Recover: true), lambdaContext);
+Check(missed.All(item => lambdaTransport.Sent.Contains(item.Id)), "The sweep did not send every pending event.");
+Check(lambdaContext.Lines.Last().Contains($"{LambdaEvents.SweepRecoveredSignal} count=23"), "The sweep did not report what it recovered.");
 Console.WriteLine("PASS Lambda event batches, partial failures, follow-ups, and outbox recovery");
 
 if (Environment.GetEnvironmentVariable("OMNY_TEST_SQS_ENDPOINT") is { } endpoint)

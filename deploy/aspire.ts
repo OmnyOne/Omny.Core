@@ -9,6 +9,7 @@ import { addCognitoApplication } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
 import { addEventDelivery, lambdaLogGroup } from "./events.ts";
 import { lambdaAlarms } from "./monitoring.ts";
+import { NeonDatabase, npgsqlConnectionString } from "./neon.ts";
 
 type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
 type DeploymentBackend = { Name: string; Patterns: string[]; ArtifactDirectory: string };
@@ -24,7 +25,7 @@ type DeploymentManifest = {
     BackendTimeoutSeconds: number;
     Environment: Record<string, string>;
     EnvironmentReferences: Record<string, string>;
-    DatabaseMode: "managed" | "external" | "none";
+    DatabaseMode: "managed" | "neon" | "external" | "none";
     DatabaseName: string;
     DatabaseScripts: string[];
     IdentityMode: "managed" | "external" | "none";
@@ -33,6 +34,7 @@ type DeploymentManifest = {
     EventBackend?: string;
     EmailFrom?: string;
     EmailRegion?: string;
+    AlertEmail?: string;
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -44,8 +46,10 @@ if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(manifest.ApplicationName) || manifest.App
     throw new Error("The application name must be a lowercase DNS-style name of at most 48 characters.");
 if (manifest.Backends.length < 1 || manifest.Routes.filter(route => route.Frontend).length !== 1)
     throw new Error("The deployment manifest must contain at least one backend and exactly one frontend.");
-if (!(manifest.DatabaseMode === "managed" || manifest.DatabaseMode === "external" || manifest.DatabaseMode === "none"))
-    throw new Error("The deployment manifest DatabaseMode must be managed, external, or none.");
+if (!["managed", "neon", "external", "none"].includes(manifest.DatabaseMode))
+    throw new Error("The deployment manifest DatabaseMode must be managed, neon, external, or none.");
+if (manifest.DatabaseMode === "neon" && target !== "aws")
+    throw new Error("Neon databases are available for AWS deployments; use a managed database for emulators.");
 if (!(manifest.IdentityMode === "managed" || manifest.IdentityMode === "external" || manifest.IdentityMode === "none"))
     throw new Error("The deployment manifest IdentityMode must be managed, external, or none.");
 if (manifest.IdentityMode === "managed" && target !== "aws")
@@ -104,6 +108,21 @@ const managedDatabase = manifest.DatabaseMode === "managed"
     ? addManagedPostgres(appName, target, manifest.DatabaseName, config.get("databaseUsername") ?? "omny",
         config.requireSecret("databasePassword"), provider)
     : undefined;
+const neonDatabase = manifest.DatabaseMode === "neon" ? new NeonDatabase(`${appName}-database`, {
+    apiKey: pulumi.secret(process.env.NEON_API_KEY ?? required("NEON_API_KEY")),
+    orgId: required("OMNY_NEON_ORG_ID"),
+    regionId: process.env.OMNY_NEON_REGION_ID ?? `aws-${region}`,
+    projectName: process.env.OMNY_NEON_PROJECT ?? appName,
+    branchName: stackName,
+    databaseName: "neondb",
+    roleName: "neondb_owner",
+    pooled: true,
+    minCu: 0.25,
+    maxCu: 1,
+    // Zero keeps the plan's own idle timeout; free plans do not accept a custom one.
+    suspendTimeoutSeconds: 0,
+    deleteProjectOnDestroy: true
+}, { protect: config.getBoolean("protectNeonProject") ?? true }) : undefined;
 const managedIdentity = manifest.IdentityMode === "managed";
 const publicDomain = config.get("publicDomain") ?? `${appName}.invalid`;
 const configuredCognitoPrefix = manifest.CognitoDomainPrefix ?? config.get("cognitoDomainPrefix");
@@ -120,6 +139,13 @@ const cognito = managedIdentity
 const bootstrapToken = managedIdentity ? config.getSecret("bootstrapToken") : undefined;
 
 const name = (value: string) => `${appName}-${value}`;
+const alerts = target === "aws" && manifest.AlertEmail
+    ? new aws.sns.Topic(name("alerts"), { tags: { application: appName, managedBy: "omny-core-aspire", target } }, { provider })
+    : undefined;
+if (alerts) new aws.sns.TopicSubscription(name("alerts-email"), {
+    topic: alerts.arn, protocol: "email", endpoint: manifest.AlertEmail!
+}, { provider });
+const alarmActions = alerts ? [alerts.arn] : [];
 const s3Bucket = new aws.s3.BucketV2(name("ui"), {
     bucket: bucketName,
     forceDestroy: true,
@@ -264,6 +290,7 @@ export const uiBucketName = s3Bucket.bucket;
 export const entrypoint = pulumi.interpolate`https://${distribution.domainName}`;
 export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.api.apiEndpoint]));
 export const backendNames = backendResources.map(item => item.function.name);
+export const neonProjectId = neonDatabase?.projectId;
 export const cognitoUserPoolId = cognito?.pool.id;
 export const cognitoClientId = cognito?.client.id;
 export const cognitoIssuer = cognito?.issuer;
@@ -323,11 +350,15 @@ function createBackend(backend: DeploymentBackend) {
     }
     if (managedDatabase) {
         environment.OMNY_DATABASE = managedDatabase.connectionString;
+    } else if (neonDatabase) {
+        environment.OMNY_DATABASE = pulumi.secret(neonDatabase.connectionString.apply(npgsqlConnectionString));
+    }
+    if (manifest.DatabaseMode !== "none" && manifest.DatabaseScripts.length > 0) {
         environment.OMNY_DB_NAME = manifest.DatabaseName;
-        if (manifest.DatabaseScripts.length > 0) environment.OMNY_DB_SCRIPTS = "/var/task/migrations";
+        environment.OMNY_DB_SCRIPTS = "/var/task/migrations";
     }
     for (const [key, sourceName] of Object.entries(manifest.EnvironmentReferences)) {
-        if (managedDatabase && key === "OMNY_DATABASE") continue;
+        if ((managedDatabase || neonDatabase) && key === "OMNY_DATABASE") continue;
         const value = process.env[sourceName];
         if (value === undefined)
             throw new Error(`Backend environment '${key}' references missing host variable '${sourceName}'.`);
@@ -347,7 +378,8 @@ function createBackend(backend: DeploymentBackend) {
     const events = manifest.EventBackend === backend.Name ? addEventDelivery({
         apiRole: role, artifact: archive, variables: environment, layers, architecture, memoryMb: 512,
         vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
-        handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws"
+        handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws",
+        alarmActions, detailedAlarms: false
     }) : undefined;
     if (logs) events?.subscribeRecovery(safe, logs);
     // Generated names cannot collide with functions that this stack does not own.
@@ -366,7 +398,8 @@ function createBackend(backend: DeploymentBackend) {
         environment: { variables: { ...environment, ...events?.variables } },
         tags
     }, { provider, dependsOn: [xrayPolicy, vpcPolicy, events?.apiSend].filter(item => item !== undefined) });
-    if (logs) lambdaAlarms(name(safe), lambda.name, [], manifest.BackendTimeoutSeconds * 1000, { provider });
+    if (logs) lambdaAlarms(name(safe), lambda.name, alarmActions, manifest.BackendTimeoutSeconds * 1000,
+        { provider }, false);
     const api = new aws.apigatewayv2.Api(name(`${safe}-http`), {
         name: name(`${safe}-http`),
         protocolType: "HTTP"

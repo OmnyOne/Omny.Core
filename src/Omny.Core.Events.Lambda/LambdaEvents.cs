@@ -20,6 +20,7 @@ public sealed class LambdaEvents(SqlEvents events, IEventTransport transport, IR
 {
     public const string ConsumerVariable = "OMNY_EVENT_CONSUMER";
     public const string RecoveryConsumer = "recovery";
+    public const string SweepRecoveredSignal = "OMNY_OUTBOX_SWEEP_RECOVERED";
 
     public static string? ConfiguredConsumer =>
         Environment.GetEnvironmentVariable(ConsumerVariable) is { Length: > 0 } name ? name : null;
@@ -41,13 +42,13 @@ public sealed class LambdaEvents(SqlEvents events, IEventTransport transport, IR
             context.RemainingTime > margin ? context.RemainingTime - margin : TimeSpan.Zero);
         if (consumer == RecoveryConsumer)
         {
-            await RecoverAsync(request, timeout.Token);
+            await RecoverAsync(request, context, timeout.Token);
             return new([]);
         }
         return await ConsumeAsync(request, context, timeout.Token);
     }
 
-    private async Task RecoverAsync(LambdaEventInvocation request, CancellationToken cancellationToken)
+    private async Task RecoverAsync(LambdaEventInvocation request, ILambdaContext context, CancellationToken cancellationToken)
     {
         if (request.Logs is { Data.Length: > 0 } logs)
         {
@@ -71,8 +72,30 @@ public sealed class LambdaEvents(SqlEvents events, IEventTransport transport, IR
 
         if (!request.Recover)
             throw new InvalidOperationException("Expected a CloudWatch Logs subscription batch or scheduled recovery signal.");
-        foreach (var database in databases)
-            await events.DispatchAsync(database, transport, limit: 50, cancellationToken: cancellationToken);
+        var recovered = 0;
+        var failed = false;
+        try
+        {
+            foreach (var database in databases)
+            {
+                OutboxFlushResult result;
+                do
+                {
+                    // Small batches keep the count accurate when the invocation runs out of time.
+                    result = await events.FlushAsync(database, transport, limit: 10, cancellationToken: cancellationToken);
+                    recovered += result.Published;
+                } while (result.State == OutboxFlushState.Pending);
+                failed |= result.State == OutboxFlushState.SendFailed;
+            }
+        }
+        finally
+        {
+            // A healthy system leaves nothing for the sweep, so deployments alert on this line.
+            if (recovered > 0)
+                context.Logger.LogWarning($"{SweepRecoveredSignal} count={recovered}");
+        }
+        if (failed)
+            throw new InvalidOperationException("The outbox sweep could not send every pending message.");
     }
 
     private async Task<LambdaEventResult> ConsumeAsync(LambdaEventInvocation request, ILambdaContext context,

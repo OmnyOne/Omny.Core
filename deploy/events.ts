@@ -1,6 +1,6 @@
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
-import { lambdaAlarms, queueAlarms } from "./monitoring.ts";
+import { lambdaAlarms, queueAlarms, sweepAlarm } from "./monitoring.ts";
 
 type Handler = { events: string[]; zip?: string };
 
@@ -23,6 +23,10 @@ export type EventDeliveryOptions = {
     memoryMb?: number;
     vpcConfig?: aws.types.input.lambda.FunctionVpcConfig;
     alarmActions?: pulumi.Input<string>[];
+    /** Off keeps only the alarms that mean lost or stuck work: dead letters, failed recovery, and sweep finds. */
+    detailedAlarms?: boolean;
+    /** When to sweep for events that delivery and log recovery both missed. Defaults to once a day. */
+    sweepSchedule?: string;
     /** Prepended to every resource name so several applications can share one account. */
     namePrefix?: string;
     tags?: Record<string, string>;
@@ -34,7 +38,8 @@ export type EventDeliveryOptions = {
 };
 
 export function addEventDelivery(options: EventDeliveryOptions) {
-    const { apiRole, vpcConfig, provider, tags, alarmActions = [], layers = [], operations = true } = options;
+    const { apiRole, vpcConfig, provider, tags, alarmActions = [], layers = [], operations = true,
+        detailedAlarms = true, sweepSchedule = "cron(0 9 * * ? *)" } = options;
     const prefix = options.namePrefix ?? "";
     const scoped = { provider };
     const archive = (value: pulumi.asset.Archive | string) =>
@@ -113,14 +118,18 @@ export function addEventDelivery(options: EventDeliveryOptions) {
             tags
         }, { ...scoped, dependsOn: dependencies });
         if (operations) {
-            alarms.push(...lambdaAlarms(`${prefix}event-${name}`, fn.name, alarmActions, 30_000, scoped));
-            if (consume) alarms.push(...queueAlarms(`${prefix}events-${name}`, consume, deadQueues.get(name)!, alarmActions, scoped));
+            // A failing consumer ends in its dead-letter alarm. Recovery has no queue behind it, so its errors always count.
+            if (detailedAlarms || !consume)
+                alarms.push(...lambdaAlarms(`${prefix}event-${name}`, fn.name, alarmActions, 30_000, scoped, detailedAlarms));
+            if (consume) alarms.push(...queueAlarms(`${prefix}events-${name}`, consume, deadQueues.get(name)!, alarmActions,
+                scoped, detailedAlarms));
         }
         return fn;
     }
 
-    const recovery = createFunction("recovery", options.artifact,
-        operations ? lambdaLogGroup("event-recovery", prefix, scoped) : undefined);
+    const recoveryLogs = operations ? lambdaLogGroup("event-recovery", prefix, scoped) : undefined;
+    const recovery = createFunction("recovery", options.artifact, recoveryLogs);
+    if (recoveryLogs) alarms.push(sweepAlarm(`${prefix}outbox-sweep`, recoveryLogs, alarmActions, scoped));
     const logsRecovery = operations && process.env.OMNY_OUTBOX_LOG_RECOVERY !== "0";
     const account = operations ? aws.getCallerIdentityOutput({}, { provider }).accountId : undefined;
     function subscribeRecovery(name: string, source: aws.cloudwatch.LogGroup) {
@@ -163,7 +172,7 @@ export function addEventDelivery(options: EventDeliveryOptions) {
         }, scoped);
         new aws.scheduler.Schedule(`${prefix}outbox-recovery`, {
             groupName: scheduleGroup.name,
-            scheduleExpression: "rate(1 minute)",
+            scheduleExpression: sweepSchedule,
             flexibleTimeWindow: { mode: "OFF" },
             target: { arn: recovery.arn, roleArn: scheduler.arn, input: JSON.stringify({ recover: true }) }
         }, { ...scoped, dependsOn: invoke });

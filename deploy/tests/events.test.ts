@@ -48,11 +48,27 @@ test("events share one artifact between a scoped consumer and recovery function"
     assert.ok(resources.some(resource => resource.name === "sample-event-default-mail"));
     assert.ok(!resources.some(resource => resource.name === "sample-event-recovery-mail"),
         "recovery does not run handlers, so it does not receive their permissions");
-    assert.equal(ofType("aws:scheduler/schedule:Schedule").length, 1);
+    assert.deepEqual(ofType("aws:scheduler/schedule:Schedule").map(item => item.inputs.scheduleExpression), ["cron(0 9 * * ? *)"]);
     assert.deepEqual(ofType("aws:cloudwatch/logSubscriptionFilter:LogSubscriptionFilter").map(item => item.name).sort(),
         ["sample-api-recovery", "sample-event-default-recovery"]);
     assert.ok(ofType("aws:lambda/eventSourceMapping:EventSourceMapping")[0].inputs.functionResponseTypes
         .includes("ReportBatchItemFailures"));
+});
+
+test("essential alarms cover lost work and tell the alert topic when the daily sweep finds events", async () => {
+    resources.length = 0;
+    addEventDelivery({ apiRole: role(), artifact: ".", variables: {}, namePrefix: "sample-",
+        alarmActions: ["arn:alerts"], detailedAlarms: false });
+    await settle();
+    const alarms = ofType("aws:cloudwatch/metricAlarm:MetricAlarm");
+    assert.deepEqual(alarms.map(item => item.name).sort(),
+        ["sample-event-recovery-errors", "sample-events-default-dead-letter", "sample-outbox-sweep-recovered"]);
+    assert.ok(alarms.every(item => item.inputs.actionsEnabled && item.inputs.alarmActions[0] === "arn:alerts"));
+    const [filter] = ofType("aws:cloudwatch/logMetricFilter:LogMetricFilter");
+    const sweep = alarms.find(item => item.name === "sample-outbox-sweep-recovered")!;
+    assert.equal(filter.inputs.pattern, '"OMNY_OUTBOX_SWEEP_RECOVERED"');
+    assert.equal(sweep.inputs.metricName, filter.inputs.metricTransformation.name);
+    assert.equal(sweep.inputs.namespace, filter.inputs.metricTransformation.namespace);
 });
 
 test("emulators get queues and consumers without AWS operations resources", async () => {

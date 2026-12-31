@@ -4,7 +4,7 @@ import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 import { addEventDelivery, lambdaLogGroup } from "./events.js";
 import { lambdaAlarms } from "./monitoring.js";
-import { NeonDatabase } from "./neon.js";
+import { NeonDatabase, npgsqlConnectionString } from "./neon.js";
 import { addCognitoApplication } from "./cognito.js";
 import { apiOriginId, apiOriginsForRoutes, cloudFrontApiRouteTarget, parseApiOriginEndpoints } from "./origins.js";
 
@@ -65,7 +65,7 @@ function deployAws() {
     let neonDatabase: NeonDatabase | undefined;
     if (!database) {
         neonDatabase = provisionNeonDatabase();
-        database = neonDatabase.connectionString;
+        database = pulumi.secret(neonDatabase.connectionString.apply(npgsqlConnectionString));
     }
     const tenantConfiguration = config.getSecret("tenants") ?? pulumi.secret("{}");
     const managedOriginName = process.env.OMNY_MANAGED_API_ORIGIN ?? "api";
