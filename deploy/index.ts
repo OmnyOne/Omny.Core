@@ -96,7 +96,16 @@ function deployAws() {
     const tracePolicy = new aws.iam.RolePolicyAttachment("api-tracing", {
         role: role.name, policyArn: "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
     });
-    const outbox = addEventDelivery(role, database, vpcConfig, config.getSecret("tenantDatabases") ?? "{}", telemetry, alarmActions);
+    const eventArtifact = process.env.OMNY_EVENT_LAMBDA_ZIP;
+    if (!eventArtifact) throw new Error("Set OMNY_EVENT_LAMBDA_ZIP to the native event handler archive.");
+    const databases = {
+        OMNY_DATABASE: database,
+        OMNY_TENANT_DATABASES_JSON: config.getSecret("tenantDatabases") ?? "{}"
+    };
+    const outbox = addEventDelivery({
+        apiRole: role, artifact: eventArtifact, handlers: JSON.parse(process.env.OMNY_EVENT_HANDLERS ?? "{}"),
+        variables: { ...databases, ...telemetry.variables }, layers: telemetry.layers, vpcConfig, alarmActions
+    });
     const apiLogs = lambdaLogGroup("api");
     outbox.subscribeRecovery("api", apiLogs);
     const lambda = new aws.lambda.Function("api", {
@@ -116,6 +125,7 @@ function deployAws() {
             AWS_LWA_PORT: "8080",
             AWS_LWA_READINESS_CHECK_PATH: "/_omny/lambda",
             ASPNETCORE_HTTP_PORTS: "8080",
+            ...databases,
             ...outbox.variables,
             ...telemetry.variables,
             OTEL_SERVICE_NAME: "omny-api",

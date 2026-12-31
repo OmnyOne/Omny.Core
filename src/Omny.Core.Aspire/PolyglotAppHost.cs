@@ -30,6 +30,14 @@ public enum OmnyDeploymentIdentityMode
     None
 }
 
+public enum OmnyDeploymentArchitecture
+{
+    /// <summary>ARM64, except on x64 hosts that deploy to a local emulator, which cannot run ARM64 functions.</summary>
+    Automatic,
+    Arm64,
+    X64
+}
+
 [AspireDto]
 public sealed class OmnyApplicationDefinition
 {
@@ -78,6 +86,13 @@ public sealed class OmnyDeploymentDefinition
     public int BackendMemoryMb { get; init; } = 1024;
     public int BackendTimeoutSeconds { get; init; } = 30;
     public bool InvariantGlobalization { get; init; } = true;
+    public OmnyDeploymentArchitecture Architecture { get; init; } = OmnyDeploymentArchitecture.Automatic;
+    /// <summary>Backend whose binary also consumes durable events. It must finish with RunOmnyAsync.</summary>
+    public string? EventBackend { get; init; }
+    /// <summary>Verified sender address. Leave empty to deploy without email delivery.</summary>
+    public string? EmailFrom { get; init; }
+    /// <summary>Region that holds the verified sender. Defaults to the deployment region.</summary>
+    public string? EmailRegion { get; init; }
     public Dictionary<string, string> Environment { get; init; } = [];
     public Dictionary<string, string> EnvironmentReferences { get; init; } = [];
 }

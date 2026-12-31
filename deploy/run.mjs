@@ -2,14 +2,20 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { awsStateClient, createStateBucket, remoteState } from "./state.mjs";
 
 const operation = process.argv[2];
-if (!["preview", "up", "destroy-preview", "destroy"].includes(operation))
-    throw new Error("Use preview, up, destroy-preview, or destroy.");
-const backend = process.env.OMNY_PULUMI_BACKEND ?? (
-    process.env.OMNY_PULUMI_STATE_BUCKET ? `s3://${process.env.OMNY_PULUMI_STATE_BUCKET}` : undefined
-);
-if (!backend) throw new Error("Set OMNY_PULUMI_STATE_BUCKET or OMNY_PULUMI_BACKEND.");
+if (!["init-state", "preview", "up", "destroy-preview", "destroy"].includes(operation))
+    throw new Error("Use init-state, preview, up, destroy-preview, or destroy.");
+const stateBucket = process.env.OMNY_PULUMI_BACKEND ? undefined : process.env.OMNY_PULUMI_STATE_BUCKET;
+const stateRegion = process.env.OMNY_PULUMI_STATE_REGION ?? process.env.OMNY_DEPLOY_REGION ?? process.env.AWS_REGION;
+if (!process.env.OMNY_PULUMI_BACKEND && !stateBucket)
+    throw new Error("Set OMNY_PULUMI_STATE_BUCKET or OMNY_PULUMI_BACKEND.");
+if (operation === "init-state") {
+    if (!stateBucket || !stateRegion) throw new Error("Set OMNY_PULUMI_STATE_BUCKET and OMNY_PULUMI_STATE_REGION.");
+    await createStateBucket(stateBucket, stateRegion);
+    process.exit(0);
+}
 const stack = process.env.OMNY_PULUMI_STACK;
 if (!stack) throw new Error("Set OMNY_PULUMI_STACK.");
 
@@ -19,6 +25,10 @@ const configFile = process.env.OMNY_PULUMI_CONFIG_FILE;
 if (!configFile) throw new Error("Set OMNY_PULUMI_CONFIG_FILE to the consumer-owned stack configuration file.");
 const refresh = process.env.OMNY_DEPLOY_TARGET === "floci" ? ["--refresh"] : [];
 mkdirSync(dirname(passphraseFile), { recursive: true });
+const shared = stateBucket ? remoteState({ bucket: stateBucket, stack, passphraseFile, configFile,
+    application: process.env.OMNY_APPLICATION_NAME ?? "omny" }, await awsStateClient(stateRegion)) : undefined;
+await shared?.restore();
+const backend = shared?.backend(stateRegion) ?? process.env.OMNY_PULUMI_BACKEND;
 if (!existsSync(passphraseFile))
     writeFileSync(passphraseFile, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" });
 process.env.PULUMI_CONFIG_PASSPHRASE = readFileSync(passphraseFile, "utf8").trim();
@@ -74,6 +84,8 @@ if (operation !== "destroy-preview" && operation !== "destroy") {
             run("config", "set", "--stack", stack, "--secret", "bootstrapToken", randomBytes(32).toString("base64url"));
     }
 }
+// Save generated secrets before any resource uses them.
+await shared?.save();
 if (operation === "destroy") {
     const appName = process.env.OMNY_APPLICATION_NAME;
     if (!appName || process.env.OMNY_DESTROY_CONFIRM !== appName)
@@ -93,6 +105,7 @@ if (operation === "destroy") {
         });
         if (current.status !== 0 || current.stdout.trim() !== domain) {
             run("config", "set", "--stack", stack, "publicDomain", domain);
+            await shared?.save();
             run("up", "--stack", stack, "--yes", ...refresh, ...process.argv.slice(3));
         }
     }

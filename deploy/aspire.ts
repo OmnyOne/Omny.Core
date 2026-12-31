@@ -6,6 +6,8 @@ import * as pulumi from "@pulumi/pulumi";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
 import { addCognitoApplication } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
+import { addEventDelivery, lambdaLogGroup } from "./events.ts";
+import { lambdaAlarms } from "./monitoring.ts";
 
 type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
 type DeploymentBackend = { Name: string; Patterns: string[]; ArtifactDirectory: string };
@@ -26,6 +28,10 @@ type DeploymentManifest = {
     DatabaseScripts: string[];
     IdentityMode: "managed" | "external" | "none";
     CognitoDomainPrefix?: string;
+    Architecture?: "arm64" | "x86_64";
+    EventBackend?: string;
+    EmailFrom?: string;
+    EmailRegion?: string;
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -45,6 +51,13 @@ if (manifest.IdentityMode === "managed" && target !== "aws")
     throw new Error("Managed Cognito identity is available for AWS deployments; use an external identity for emulators.");
 if (manifest.DatabaseMode !== "none" && !/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(manifest.DatabaseName))
     throw new Error("The deployment database name must be a PostgreSQL identifier of at most 63 characters.");
+const architecture = manifest.Architecture ?? "arm64";
+if (architecture !== "arm64" && architecture !== "x86_64")
+    throw new Error("The deployment manifest Architecture must be arm64 or x86_64.");
+if (manifest.EventBackend && !manifest.Backends.some(backend => backend.Name === manifest.EventBackend))
+    throw new Error(`EventBackend '${manifest.EventBackend}' is not a deployed backend.`);
+if (manifest.EventBackend && manifest.DatabaseMode === "none")
+    throw new Error("Durable events need a deployment database.");
 
 const region = manifest.Region;
 const appName = manifest.ApplicationName;
@@ -72,6 +85,7 @@ const provider = target === "floci"
             rds: "https://localhost:4566",
             s3: "https://localhost:4566",
             s3control: "https://localhost:4566",
+            sqs: "https://localhost:4566",
             sts: "https://localhost:4566",
             xray: "https://localhost:4566"
         }],
@@ -280,7 +294,7 @@ function createBackend(backend: DeploymentBackend) {
         : undefined;
     const collectorLayer = target === "aws"
         ? (process.env.OMNY_ADOT_COLLECTOR_LAYER_ARN ??
-            pulumi.interpolate`arn:aws:lambda:${region}:901920570463:layer:aws-otel-collector-arm64-ver-1-166-0:1`)
+            pulumi.interpolate`arn:aws:lambda:${region}:901920570463:layer:aws-otel-collector-${architecture === "arm64" ? "arm64" : "amd64"}-ver-1-166-0:1`)
         : undefined;
     const environment: Record<string, pulumi.Input<string>> = {
         ...manifest.Environment,
@@ -315,22 +329,42 @@ function createBackend(backend: DeploymentBackend) {
             throw new Error(`Backend environment '${key}' references missing host variable '${sourceName}'.`);
         environment[key] = pulumi.secret(value);
     }
+    if (manifest.EmailFrom) {
+        environment.OMNY_EMAIL_FROM = manifest.EmailFrom;
+        environment.OMNY_EMAIL_REGION = manifest.EmailRegion ?? region;
+    }
+    const tags = { application: appName, managedBy: "omny-core-aspire", target };
+    const archive = new pulumi.asset.FileArchive(resolve(backend.ArtifactDirectory));
+    const layers = collectorLayer ? [collectorLayer] : [];
+    const emailPolicy = manifest.EmailFrom && target === "aws" ? sendEmailPolicy(manifest.EmailFrom) : undefined;
+    if (emailPolicy) new aws.iam.RolePolicy(name(`${safe}-email`), { role: role.id, policy: emailPolicy }, { provider });
+    const logs = target === "aws" ? lambdaLogGroup(safe, `${appName}-`, { provider }) : undefined;
+    // The event functions reuse this backend's archive and settings. OMNY_EVENT_CONSUMER selects their role.
+    const events = manifest.EventBackend === backend.Name ? addEventDelivery({
+        apiRole: role, artifact: archive, variables: environment, layers, architecture, memoryMb: 512,
+        vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
+        handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws"
+    }) : undefined;
+    if (logs) {
+        lambdaAlarms(name(safe), name(safe), [], manifest.BackendTimeoutSeconds * 1000, { provider });
+        events?.subscribeRecovery(safe, logs);
+    }
     const lambda = new aws.lambda.Function(name(safe), {
         name: name(safe),
         role: role.arn,
         runtime: "provided.al2023",
         handler: "bootstrap",
-        architectures: ["arm64"],
-        code: new pulumi.asset.FileArchive(resolve(backend.ArtifactDirectory)),
-        ...(collectorLayer ? { layers: [collectorLayer] } : {}),
+        architectures: [architecture],
+        code: archive,
+        layers,
         tracingConfig: { mode: target === "aws" ? "Active" : "PassThrough" },
-        loggingConfig: { logFormat: "Text" },
+        loggingConfig: { ...(logs ? { logGroup: logs.name } : {}), logFormat: "Text" },
         timeout: manifest.BackendTimeoutSeconds,
         memorySize: manifest.BackendMemoryMb,
         ...(managedDatabase ? { vpcConfig: managedDatabase.vpcConfig } : {}),
-        environment: { variables: environment },
-        tags: { application: appName, managedBy: "omny-core-aspire", target }
-    }, { provider, dependsOn: [xrayPolicy, vpcPolicy].filter((item): item is aws.iam.RolePolicyAttachment => item !== undefined) });
+        environment: { variables: { ...environment, ...events?.variables } },
+        tags
+    }, { provider, dependsOn: [xrayPolicy, vpcPolicy, events?.apiSend].filter(item => item !== undefined) });
     const api = new aws.apigatewayv2.Api(name(`${safe}-http`), {
         name: name(`${safe}-http`),
         protocolType: "HTTP"
@@ -366,6 +400,17 @@ function createBackend(backend: DeploymentBackend) {
         domainName: endpoint.apply(value => value.hostname),
         originPath: endpoint.apply(value => value.pathname === "/" ? undefined : value.pathname)
     };
+}
+
+function sendEmailPolicy(from: string) {
+    const account = aws.getCallerIdentityOutput({}, { provider }).accountId;
+    // The identity can be the address or its domain, so limit the sender instead of the identity.
+    return pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+        Effect: "Allow", Action: "ses:SendEmail",
+        Resource: [pulumi.interpolate`arn:aws:ses:${manifest.EmailRegion ?? region}:${account}:identity/*`,
+            pulumi.interpolate`arn:aws:ses:${manifest.EmailRegion ?? region}:${account}:configuration-set/*`],
+        Condition: { StringEquals: { "ses:FromAddress": from.match(/<([^>]+)>/)?.[1] ?? from } }
+    }] });
 }
 
 function walk(directory: string): string[] {

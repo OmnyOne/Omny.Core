@@ -25,7 +25,6 @@ internal sealed class OmnyDeploymentResource(
 
 internal static class OmnyDeploymentPipeline
 {
-    private const string BuildImage = "public.ecr.aws/sam/build-dotnet10:latest-arm64";
 
     [AspireExportIgnore(Reason = "Deployment resources are registered by the shared AddOmnyApplication composition entry point.")]
     public static IResourceBuilder<OmnyDeploymentResource> AddOmnyDeployment(
@@ -65,6 +64,12 @@ internal static class OmnyDeploymentPipeline
             && !System.Text.RegularExpressions.Regex.IsMatch(domainPrefix,
                 "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
             throw new ArgumentException("CognitoDomainPrefix must be a lowercase DNS label of at most 63 characters.", nameof(definition));
+
+        if (definition.EventBackend is { } eventBackend
+            && !applications.Any(application => !application.IsFrontend && application.Name == eventBackend))
+            throw new ArgumentException($"EventBackend '{eventBackend}' must name a configured backend.", nameof(definition));
+        if (definition.EventBackend is not null && definition.DatabaseMode == OmnyDeploymentDatabaseMode.None)
+            throw new ArgumentException("EventBackend requires a deployment database.", nameof(definition));
 
         var resource = new OmnyDeploymentResource($"{applicationName}-deployment", applicationName,
             definition, applications, appHostDirectory, traceSamplingRate, postgres);
@@ -127,6 +132,8 @@ internal static class OmnyDeploymentPipeline
             throw new DirectoryNotFoundException($"The published frontend did not contain a wwwroot directory: {uiPublish}");
         CopyDirectory(publishedUi, uiDirectory);
 
+        var architecture = NativeBuild.ResolveArchitecture(resource.Definition.Architecture, resource.Definition.Target,
+            NativeBuildHost.Current());
         var backendOutputs = new List<DeploymentBackend>();
         var migrationFiles = resource.Definition.DatabaseMode != OmnyDeploymentDatabaseMode.None
             && resource.Postgres is { } postgres
@@ -147,27 +154,10 @@ internal static class OmnyDeploymentPipeline
                 foreach (var migration in migrationFiles)
                     File.Copy(migration, Path.Combine(migrationDirectory, Path.GetFileName(migration)), overwrite: true);
             }
-            var relativeProject = Path.GetRelativePath(applicationRoot, project).Replace(Path.DirectorySeparatorChar, '/');
-            var relativeOutput = Path.GetRelativePath(applicationRoot, output).Replace(Path.DirectorySeparatorChar, '/');
-            var appMount = "/workspace/application";
-            var coreMount = "/workspace/core";
-            var args = new List<string>
-            {
-                "run", "--rm", "--platform", "linux/arm64",
-                "--volume", $"{applicationRoot}:{appMount}",
-                "--volume", $"{coreRoot}:{coreMount}",
-                "--workdir", appMount,
-                "--env", $"OMNY_CORE_ROOT={coreMount}",
-                "--env", "DOTNET_CLI_HOME=/tmp/dotnet-cli",
-                BuildImage,
-                "dotnet", "publish", $"{appMount}/{relativeProject}",
-                "--configuration", "Release", "--runtime", "linux-arm64", "--self-contained", "true",
-                "-p:PublishAot=true", "-p:StripSymbols=true",
-                $"-p:InvariantGlobalization={resource.Definition.InvariantGlobalization.ToString().ToLowerInvariant()}",
-                "--output", $"{appMount}/{relativeOutput}"
-            };
-            await RunAsync(context, "docker", args, applicationRoot, null,
-                $"Build ARM64 Native AOT backend '{backend.Name}'.");
+            foreach (var command in NativeBuild.Commands(project, output, applicationRoot, coreRoot, architecture,
+                         resource.Definition.InvariantGlobalization, NativeBuildHost.Current()))
+                await RunAsync(context, command.FileName, command.Arguments, applicationRoot, command.Environment,
+                    $"{command.Description} '{backend.Name}'.");
             var executable = Directory.EnumerateFiles(output, "*", SearchOption.TopDirectoryOnly)
                 .FirstOrDefault(path => Path.GetFileName(path).Equals(
                     Path.GetFileNameWithoutExtension(project), StringComparison.OrdinalIgnoreCase));
@@ -191,12 +181,14 @@ internal static class OmnyDeploymentPipeline
             resource.Definition.BackendTimeoutSeconds, resource.Definition.Environment,
             resource.Definition.EnvironmentReferences, resource.Definition.DatabaseMode.ToString().ToLowerInvariant(),
             resource.Postgres?.DbName ?? "app", migrationFiles.Select(Path.GetFileName).ToArray()!,
-            resource.Definition.IdentityMode.ToString().ToLowerInvariant(), resource.Definition.CognitoDomainPrefix);
+            resource.Definition.IdentityMode.ToString().ToLowerInvariant(), resource.Definition.CognitoDomainPrefix,
+            architecture == OmnyDeploymentArchitecture.X64 ? "x86_64" : "arm64", resource.Definition.EventBackend,
+            resource.Definition.EmailFrom, resource.Definition.EmailRegion);
         var manifestPath = Path.Combine(outputRoot, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
         await using var task = await context.ReportingStep.CreateTaskAsync(
-            $"Prepared {backendOutputs.Count} ARM64 backend(s) and one UI", context.CancellationToken);
+            $"Prepared {backendOutputs.Count} {architecture} backend(s) and one UI", context.CancellationToken);
         await task.SucceedAsync($"Deployment manifest: {manifestPath}", context.CancellationToken);
     }
 
@@ -227,7 +219,6 @@ internal static class OmnyDeploymentPipeline
             ["OMNY_DEPLOY_REGION"] = resource.Definition.Region,
             ["OMNY_DEPLOY_MANIFEST"] = manifestPath,
             ["OMNY_PULUMI_STACK"] = stack,
-            ["OMNY_PULUMI_BACKEND"] = backend,
             ["OMNY_PULUMI_PASSPHRASE_FILE"] = passphraseFile,
             ["OMNY_PULUMI_CONFIG_FILE"] = configFile,
             ["AWS_REGION"] = resource.Definition.Region,
@@ -235,6 +226,10 @@ internal static class OmnyDeploymentPipeline
             ["OMNY_DEPLOY_DATABASE_MODE"] = resource.Definition.DatabaseMode.ToString().ToLowerInvariant(),
             ["OMNY_DEPLOY_IDENTITY_MODE"] = resource.Definition.IdentityMode.ToString().ToLowerInvariant()
         };
+        // Emulator state is disposable and always local. Shared AWS stacks can keep state in S3 instead.
+        if (resource.Definition.Target == OmnyDeploymentTarget.Floci
+            || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OMNY_PULUMI_STATE_BUCKET")))
+            environment["OMNY_PULUMI_BACKEND"] = backend;
         if (resource.Definition.Target == OmnyDeploymentTarget.Floci)
         {
             environment["AWS_ENDPOINT_URL"] = "https://localhost:4566";
@@ -316,7 +311,8 @@ internal static class OmnyDeploymentPipeline
         double TraceSamplingRate, string UiDirectory, DeploymentBackend[] Backends, DeploymentRoute[] Routes,
         int BackendMemoryMb, int BackendTimeoutSeconds, Dictionary<string, string> Environment,
         Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts,
-        string IdentityMode, string? CognitoDomainPrefix);
+        string IdentityMode, string? CognitoDomainPrefix, string Architecture, string? EventBackend,
+        string? EmailFrom, string? EmailRegion);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 

@@ -2,10 +2,12 @@ using Omny.Core.Events.Sql;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
+using Amazon.Lambda.Core;
 using Amazon.Runtime;
 using Amazon.SQS;
 using Amazon.SQS.Model;
 using Omny.Core.Events;
+using Omny.Core.Events.Lambda;
 using Omny.Core.Events.Postgres;
 using Omny.Core.Events.Sqs;
 using Omny.Core.Sql;
@@ -194,6 +196,40 @@ Check((await LambdaOutboxRecovery.ReadSourceIdsAsync(Compress("""{"messageType":
     "A CloudWatch delivery probe triggered recovery.");
 Console.WriteLine("PASS CloudWatch failure signals, deduplication, and subscription probe handling");
 
+var lambdaVisit = visit with { Id = Guid.NewGuid().ToString("N") };
+await sql.ExecuteAsync(tenant, statements.Insert(lambdaVisit), default);
+var lambdaEvent = VisitEvents.CreateEnvelope(lambdaVisit, source);
+var lambdaFollowUp = envelope with { Id = Guid.NewGuid() };
+var lambdaTransport = new CollectingTransport();
+var lambdaContext = new TestLambdaContext();
+var consumer = new LambdaEvents(events, lambdaTransport, [tenant],
+    session => OutboxFollowUps.Register(VisitEvents.Register(session, statements), session, lambdaFollowUp), "lambda-test");
+var batch = await consumer.HandleAsync(new([new("good", DurableEvents.Serialize(lambdaEvent)), new("bad", "not json")]), lambdaContext);
+Check(batch.BatchItemFailures.Select(failure => failure.ItemIdentifier).SequenceEqual(["bad"]),
+    "The event batch did not report only its failed message for redelivery.");
+Check(lambdaTransport.Sent.SequenceEqual([lambdaFollowUp.Id]), "The event batch did not send its committed follow-up.");
+Check(lambdaContext.Lines.Any(line => line.Contains(LambdaOutboxRecovery.Message(lambdaContext.AwsRequestId, "handler_failed"))),
+    "A failed event did not raise the recovery signal.");
+batch = await consumer.HandleAsync(new([new("again", DurableEvents.Serialize(lambdaEvent))]), lambdaContext);
+Check(batch.BatchItemFailures.Length == 0 && lambdaTransport.Sent.Count == 1, "A redelivered event was handled twice.");
+
+var strandedSource = Guid.NewGuid().ToString("D");
+var stranded = envelope with { Id = Guid.NewGuid(), SourceId = strandedSource };
+await events.CommitAsync(tenant, stranded, (_, _) => ValueTask.CompletedTask);
+var recovery = new LambdaEvents(events, lambdaTransport, [tenant],
+    session => VisitEvents.Register(session, statements), LambdaEvents.RecoveryConsumer);
+await recovery.HandleAsync(new(Logs: new(Compress(JsonSerializer.SerializeToUtf8Bytes(new
+{
+    messageType = "DATA_MESSAGE",
+    logEvents = new[] { new { message = LambdaOutboxRecovery.Message(strandedSource, "send_failed") } }
+})))), lambdaContext);
+Check(lambdaTransport.Sent.Contains(stranded.Id), "Log-driven recovery did not send the stranded event.");
+var scheduled = envelope with { Id = Guid.NewGuid(), SourceId = Guid.NewGuid().ToString("D") };
+await events.CommitAsync(tenant, scheduled, (_, _) => ValueTask.CompletedTask);
+await recovery.HandleAsync(new(Recover: true), lambdaContext);
+Check(lambdaTransport.Sent.Contains(scheduled.Id), "Scheduled recovery did not send the pending event.");
+Console.WriteLine("PASS Lambda event batches, partial failures, follow-ups, and outbox recovery");
+
 if (Environment.GetEnvironmentVariable("OMNY_TEST_SQS_ENDPOINT") is { } endpoint)
 {
     using var sqs = new AmazonSQSClient(new BasicAWSCredentials("test", "test"),
@@ -275,4 +311,34 @@ internal sealed class RecordingTransport : IEventTransport
         Delivered = envelope.Id;
         return ValueTask.CompletedTask;
     }
+}
+
+internal sealed class CollectingTransport : IEventTransport
+{
+    public List<Guid> Sent { get; } = [];
+
+    public ValueTask SendAsync(EventEnvelope envelope, CancellationToken cancellationToken)
+    {
+        Sent.Add(envelope.Id);
+        return ValueTask.CompletedTask;
+    }
+}
+
+internal sealed class TestLambdaContext : ILambdaContext, ILambdaLogger
+{
+    public List<string> Lines { get; } = [];
+    public string AwsRequestId { get; } = Guid.NewGuid().ToString("D");
+    public IClientContext ClientContext => null!;
+    public string FunctionName => "test";
+    public string FunctionVersion => "1";
+    public ICognitoIdentity Identity => null!;
+    public string InvokedFunctionArn => "";
+    public ILambdaLogger Logger => this;
+    public string LogGroupName => "";
+    public string LogStreamName => "";
+    public int MemoryLimitInMB => 256;
+    public TimeSpan RemainingTime => TimeSpan.FromSeconds(30);
+    public void Log(string message) => Lines.Add(message);
+    public void LogLine(string message) => Lines.Add(message);
+    public void Log(string level, string message) => Lines.Add(message);
 }

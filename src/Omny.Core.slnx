@@ -15,6 +15,13 @@
   <Project Path="Omny.Core.Aspire/Omny.Core.Aspire.csproj" />
   <Project Path="Omny.Core.Events.Sql/Omny.Core.Events.Sql.csproj" />
   <Project Path="Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />
+  <Project Path="Omny.Core.Events.Lambda/Omny.Core.Events.Lambda.csproj" />
+  <Project Path="Omny.Core.Email/Omny.Core.Email.csproj" />
+  <Project Path="Omny.Core.Email.Ses/Omny.Core.Email.Ses.csproj" />
+  <Project Path="../tests/Omny.Core.Email.Tests/Omny.Core.Email.Tests.csproj" />
+  <Project Path="../tests/Omny.Core.Aspire.Tests/Omny.Core.Aspire.Tests.csproj" />
+  <Project Path="Omny.Core.Csv/Omny.Core.Csv.csproj" />
+  <Project Path="../tests/Omny.Core.Csv.Tests/Omny.Core.Csv.Tests.csproj" />
   <Project Path="Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
   <Project Path="Omny.Core.Generators/Omny.Core.Generators.csproj" />
   <Project Path="Omny.Core.Postgres/Omny.Core.Postgres.csproj" />

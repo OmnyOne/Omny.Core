@@ -12,6 +12,8 @@
     <ProjectReference Include="../Omny.Core.Telemetry/Omny.Core.Telemetry.csproj" />
     <ProjectReference Include="../Omny.Core.Sql.Dapper/Omny.Core.Sql.Dapper.csproj" />
     <ProjectReference Include="../Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />
+    <ProjectReference Include="../Omny.Core.Events.Lambda/Omny.Core.Events.Lambda.csproj" />
+    <ProjectReference Include="../Omny.Core.Email.Ses/Omny.Core.Email.Ses.csproj" />
     <ProjectReference Include="../Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
   </ItemGroup>
 </Project>

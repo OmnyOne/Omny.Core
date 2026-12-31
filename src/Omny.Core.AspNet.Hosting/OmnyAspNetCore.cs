@@ -14,7 +14,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Omny.Core.Email;
+using Omny.Core.Email.Ses;
 using Omny.Core.Events;
+using Omny.Core.Events.Lambda;
 using Omny.Core.Events.Postgres;
 using Omny.Core.Events.Sql;
 using Omny.Core.Events.Sqs;
@@ -124,6 +127,9 @@ public static class OmnyAspNetCore
                 tenants.AuthenticateTenantIdentity(oidc, allowLoopback),
                 provider.GetRequiredService<BrowserOidcEndpoints>(), allowLoopback);
         });
+        services.TryAddSingleton<IEmailSender>(_ => config[SesEmailSender.FromVariable] is { Length: > 0 } from
+            ? SesEmailSender.Create(from, config[SesEmailSender.RegionVariable])
+            : aws ? new UnconfiguredEmailSender() : new CapturedEmailSender());
         services.TryAddSingleton<PostgresEvents>();
         services.TryAddSingleton<OmnyEventHandlers>(_ => (_, _) =>
             throw new InvalidOperationException("Register OmnyEventHandlers to consume local events."));
@@ -146,7 +152,7 @@ public static class OmnyAspNetCore
         if (!aws)
             services.AddHostedService(provider => new LocalOutboxPump(provider.GetRequiredService<PostgresEvents>(),
                 provider.GetRequiredService<IEventTransport>(),
-                [new Tenant(""), .. config.GetSection("Omny:TenantDatabases").GetChildren().Select(item => new Tenant(item.Key))],
+                OutboxDatabases(config, services: provider),
                 provider.GetService<LocalSqsOutboxQueue>(), provider.GetRequiredService<ILogger<LocalOutboxPump>>()));
         return builder;
     }
@@ -252,6 +258,41 @@ public static class OmnyAspNetCore
             }
         }));
         return app.MapOmnyApis(authenticateTenant: sessions.AuthenticateAsync);
+    }
+
+    /// <summary>
+    /// Runs the web host. In a Lambda configured with OMNY_EVENT_CONSUMER the same binary consumes
+    /// durable events, or recovers the outbox, instead of serving HTTP.
+    /// </summary>
+    public static async Task RunOmnyAsync(this WebApplication app, CancellationToken cancellationToken = default)
+    {
+        if (LambdaEvents.ConfiguredConsumer is not { } consumer
+            || string.IsNullOrEmpty(app.Configuration["AWS_LAMBDA_FUNCTION_NAME"]))
+        {
+            await app.RunAsync(cancellationToken);
+            return;
+        }
+
+        var services = app.Services;
+        // The web host starts tracing when it runs, so an event host has to resolve it.
+        _ = services.GetService<OpenTelemetry.Trace.TracerProvider>();
+        var handlers = services.GetRequiredService<OmnyEventHandlers>();
+        await new LambdaEvents(services.GetRequiredService<PostgresEvents>(), services.GetRequiredService<IEventTransport>(),
+            OutboxDatabases(app.Configuration, services), session => handlers(services, session), consumer)
+            .RunAsync(cancellationToken);
+    }
+
+    // Several tenants can share an override database, so recovery visits each distinct database once.
+    private static Tenant[] OutboxDatabases(Microsoft.Extensions.Configuration.IConfiguration config, IServiceProvider services)
+    {
+        var primary = services.GetRequiredService<TenantDatabases>().Primary;
+        var overrides = JsonSerializer.Deserialize(config["OMNY_TENANT_DATABASES_JSON"] ?? "{}",
+            OmnyHostJson.Default.DictionaryStringString) ?? new();
+        foreach (var item in config.GetSection("Omny:TenantDatabases").GetChildren())
+            if (item.Value is { Length: > 0 } value)
+                overrides.TryAdd(item.Key, value);
+        return [new Tenant(""), .. overrides.Where(entry => !string.Equals(entry.Value, primary, StringComparison.Ordinal))
+            .DistinctBy(entry => entry.Value, StringComparer.Ordinal).Select(entry => new Tenant(entry.Key))];
     }
 
     private static bool IsLoopbackHost(string host) =>
