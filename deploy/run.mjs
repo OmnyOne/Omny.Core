@@ -97,7 +97,8 @@ if (operation === "destroy") {
     run("up", "--stack", stack, "--yes", ...refresh, ...process.argv.slice(3));
     if (process.env.OMNY_DEPLOY_TARGET === "aws"
         && (process.env.OMNY_DEPLOY_IDENTITY_MODE ?? "managed") === "managed") {
-        const outputs = invoke(["stack", "output", "--json", "--stack", stack], { encoding: "utf8" });
+        // "stack output" does not accept the --config-file option that invoke adds.
+        const outputs = spawnSync("pulumi", ["stack", "output", "--json", "--stack", stack], { encoding: "utf8" });
         if (outputs.status !== 0) throw new Error("Could not read deployment outputs after the first apply.");
         const domain = new URL(JSON.parse(outputs.stdout).entrypoint).hostname;
         const current = invoke(["config", "get", "--stack", stack, "publicDomain"], {
