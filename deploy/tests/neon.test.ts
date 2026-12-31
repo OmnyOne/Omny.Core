@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createNeonProvider, npgsqlConnectionString, type NeonDatabaseInputs } from "../neon.ts";
+import * as pulumi from "@pulumi/pulumi";
+import { createNeonProvider, NeonDatabase, npgsqlConnectionString, type NeonDatabaseInputs } from "../neon.ts";
 
 const inputs: NeonDatabaseInputs = {
     apiKey: "test-neon-key",
@@ -122,4 +123,11 @@ test("the Neon URI becomes settings that Npgsql accepts", () => {
         "Host=ep-one-pooler.example.test;Database=neondb;Username=owner;Password=npg_abc123;SSL Mode=VerifyFull");
     assert.equal(npgsqlConnectionString("postgresql://owner:a%3Bb%22c@db.example.test:6432/app"),
         'Host=db.example.test;Port=6432;Database=app;Username=owner;Password="a;b""c";SSL Mode=VerifyFull');
+});
+
+test("a stack can read the outputs of the Neon resource", () => {
+    pulumi.runtime.setMocks({ newResource: args => ({ id: "one/two", state: args.inputs }), call: () => ({}) });
+    const database = new NeonDatabase("database", inputs);
+    for (const output of [database.projectId, database.defaultBranchId, database.branchId, database.connectionString])
+        assert.ok(pulumi.Output.isInstance(output));
 });

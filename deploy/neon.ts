@@ -274,7 +274,10 @@ export class NeonDatabase extends dynamic.Resource {
     declare readonly connectionString: pulumi.Output<string>;
 
     constructor(name: string, args: pulumi.Inputs, opts?: pulumi.CustomResourceOptions) {
-        super(createNeonProvider(), name, args, {
+        // Pulumi exposes only the outputs of a dynamic resource that its inputs name.
+        super(createNeonProvider(), name, {
+            projectId: undefined, defaultBranchId: undefined, branchId: undefined, connectionString: undefined, ...args
+        }, {
             ...opts,
             additionalSecretOutputs: [...(opts?.additionalSecretOutputs ?? []), "apiKey", "connectionString"]
         }, "omny", "NeonDatabase");
