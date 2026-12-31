@@ -16,6 +16,13 @@ public enum OmnyDeploymentTarget
     Aws
 }
 
+public enum OmnyDeploymentDatabaseMode
+{
+    Managed,
+    External,
+    None
+}
+
 [AspireDto]
 public sealed class OmnyApplicationDefinition
 {
@@ -54,6 +61,7 @@ public sealed class AwsEmulatorDefinition
 public sealed class OmnyDeploymentDefinition
 {
     public OmnyDeploymentTarget Target { get; init; } = OmnyDeploymentTarget.Floci;
+    public OmnyDeploymentDatabaseMode DatabaseMode { get; init; } = OmnyDeploymentDatabaseMode.Managed;
     public string Region { get; init; } = "ca-central-1";
     public string ApplicationRoot { get; init; } = "";
     public string CoreRoot { get; init; } = "";
@@ -146,7 +154,7 @@ public static class PolyglotAppHostExtensions
             if (string.IsNullOrWhiteSpace(definition.ApplicationName))
                 throw new InvalidOperationException("ApplicationName is required when deployment is configured.");
             builder.AddOmnyDeployment(definition.ApplicationName, deployment, definition.Applications,
-                builder.AppHostDirectory, definition.TraceSamplingRate);
+                builder.AppHostDirectory, definition.TraceSamplingRate, definition.Postgres);
         }
         return gateway;
     }

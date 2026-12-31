@@ -12,13 +12,15 @@ internal sealed class OmnyDeploymentResource(
     OmnyDeploymentDefinition definition,
     OmnyApplicationDefinition[] applications,
     string appHostDirectory,
-    double traceSamplingRate) : Resource(name)
+    double traceSamplingRate,
+    PostgresOptions? postgres) : Resource(name)
 {
     public string ApplicationName { get; } = applicationName;
     public OmnyDeploymentDefinition Definition { get; } = definition;
     public OmnyApplicationDefinition[] Applications { get; } = applications;
     public string AppHostDirectory { get; } = appHostDirectory;
     public double TraceSamplingRate { get; } = traceSamplingRate;
+    public PostgresOptions? Postgres { get; } = postgres;
 }
 
 internal static class OmnyDeploymentPipeline
@@ -32,7 +34,8 @@ internal static class OmnyDeploymentPipeline
         OmnyDeploymentDefinition definition,
         OmnyApplicationDefinition[] applications,
         string appHostDirectory,
-        double traceSamplingRate)
+        double traceSamplingRate,
+        PostgresOptions? postgres)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(applicationName,
                 "^[a-z0-9]+(?:-[a-z0-9]+)*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)
@@ -54,8 +57,11 @@ internal static class OmnyDeploymentPipeline
                 throw new ArgumentException($"Deployment environment key '{key}' cannot be both a literal and a secret reference.", nameof(definition));
         }
 
+        if (definition.DatabaseMode != OmnyDeploymentDatabaseMode.None && postgres is null)
+            throw new ArgumentException("PostgresOptions are required unless DatabaseMode is None.", nameof(postgres));
+
         var resource = new OmnyDeploymentResource($"{applicationName}-deployment", applicationName,
-            definition, applications, appHostDirectory, traceSamplingRate);
+            definition, applications, appHostDirectory, traceSamplingRate, postgres);
         var publishStep = $"{applicationName}-publish-deployment-assets";
         var previewStep = $"{applicationName}-deployment-preview";
         var deployStep = $"{applicationName}-deployment-apply";
@@ -116,6 +122,10 @@ internal static class OmnyDeploymentPipeline
         CopyDirectory(publishedUi, uiDirectory);
 
         var backendOutputs = new List<DeploymentBackend>();
+        var migrationFiles = resource.Definition.DatabaseMode != OmnyDeploymentDatabaseMode.None
+            && resource.Postgres is { } postgres
+            ? ResolveMigrationFiles(postgres, resource.AppHostDirectory)
+            : [];
         foreach (var backend in backends)
         {
             if (!backend.ProjectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
@@ -124,6 +134,13 @@ internal static class OmnyDeploymentPipeline
             var output = Path.Combine(apiArtifacts, backend.Name);
             if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
             Directory.CreateDirectory(output);
+            if (migrationFiles.Length > 0)
+            {
+                var migrationDirectory = Path.Combine(output, "migrations");
+                Directory.CreateDirectory(migrationDirectory);
+                foreach (var migration in migrationFiles)
+                    File.Copy(migration, Path.Combine(migrationDirectory, Path.GetFileName(migration)), overwrite: true);
+            }
             var relativeProject = Path.GetRelativePath(applicationRoot, project).Replace(Path.DirectorySeparatorChar, '/');
             var relativeOutput = Path.GetRelativePath(applicationRoot, output).Replace(Path.DirectorySeparatorChar, '/');
             var appMount = "/workspace/application";
@@ -166,7 +183,8 @@ internal static class OmnyDeploymentPipeline
             resource.Definition.Target.ToString().ToLowerInvariant(), resource.TraceSamplingRate,
             uiDirectory, backendOutputs.ToArray(), routes, resource.Definition.BackendMemoryMb,
             resource.Definition.BackendTimeoutSeconds, resource.Definition.Environment,
-            resource.Definition.EnvironmentReferences);
+            resource.Definition.EnvironmentReferences, resource.Definition.DatabaseMode.ToString().ToLowerInvariant(),
+            resource.Postgres?.DbName ?? "app", migrationFiles.Select(Path.GetFileName).ToArray()!);
         var manifestPath = Path.Combine(outputRoot, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
@@ -206,7 +224,8 @@ internal static class OmnyDeploymentPipeline
             ["OMNY_PULUMI_PASSPHRASE_FILE"] = passphraseFile,
             ["OMNY_PULUMI_CONFIG_FILE"] = configFile,
             ["AWS_REGION"] = resource.Definition.Region,
-            ["AWS_DEFAULT_REGION"] = resource.Definition.Region
+            ["AWS_DEFAULT_REGION"] = resource.Definition.Region,
+            ["OMNY_DEPLOY_DATABASE_MODE"] = resource.Definition.DatabaseMode.ToString().ToLowerInvariant()
         };
         if (resource.Definition.Target == OmnyDeploymentTarget.Floci)
         {
@@ -227,6 +246,23 @@ internal static class OmnyDeploymentPipeline
 
     private static string ResolveProject(string path, string appHostDirectory) =>
         Path.GetFullPath(path, appHostDirectory);
+
+    private static string[] ResolveMigrationFiles(PostgresOptions postgres, string appHostDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(postgres.ScriptsDirectory))
+            throw new InvalidOperationException("A deployment with PostgreSQL requires ScriptsDirectory for runtime migrations.");
+        var directories = new[] { postgres.ScriptsDirectory }.Concat(postgres.AdditionalScriptsDirectories ?? [])
+            .Select(path => Path.GetFullPath(path, appHostDirectory)).ToArray();
+        foreach (var directory in directories)
+            if (!Directory.Exists(directory)) throw new DirectoryNotFoundException($"Migration directory was not found: {directory}");
+        var files = directories.SelectMany(directory => Directory.EnumerateFiles(directory, "*.sql"))
+            .Distinct(StringComparer.Ordinal).OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
+        var duplicate = files.GroupBy(Path.GetFileName, StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1);
+        if (duplicate is not null)
+            throw new InvalidOperationException($"Migration filename '{duplicate.Key}' appears in multiple deployment directories.");
+        if (files.Length == 0) throw new InvalidOperationException("A deployment with PostgreSQL requires at least one SQL migration.");
+        return files;
+    }
 
     private static string ResolveRoot(string configured, string baseDirectory, string fallback) =>
         string.IsNullOrWhiteSpace(configured) ? Path.GetFullPath(fallback) : Path.GetFullPath(configured, baseDirectory);
@@ -271,7 +307,7 @@ internal static class OmnyDeploymentPipeline
     private sealed record DeploymentManifest(string ApplicationName, string Region, string Target,
         double TraceSamplingRate, string UiDirectory, DeploymentBackend[] Backends, DeploymentRoute[] Routes,
         int BackendMemoryMb, int BackendTimeoutSeconds, Dictionary<string, string> Environment,
-        Dictionary<string, string> EnvironmentReferences);
+        Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 

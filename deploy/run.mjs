@@ -39,6 +39,13 @@ if (operation !== "destroy-preview" && operation !== "destroy") {
     });
     if (secret.status !== 0)
         run("config", "set", "--stack", stack, "--secret", "originSecret", randomBytes(32).toString("base64url"));
+    if ((process.env.OMNY_DEPLOY_DATABASE_MODE ?? "managed") === "managed") {
+        const databasePassword = invoke(["config", "get", "--stack", stack, "databasePassword"], {
+            stdio: ["ignore", "ignore", "ignore"]
+        });
+        if (databasePassword.status !== 0)
+            run("config", "set", "--stack", stack, "--secret", "databasePassword", randomBytes(32).toString("hex"));
+    }
 }
 if (operation === "destroy") {
     const appName = process.env.OMNY_APPLICATION_NAME;

@@ -323,7 +323,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             var endpointScheme = localAwsUseHttpEndpoints ? "http" : "https";
             emulator.WithEnvironment("FLOCI_BASE_URL", $"{endpointScheme}://localhost:4566")
                 .WithEnvironment("FLOCI_HOSTNAME", "localhost")
-                .WithEnvironment("FLOCI_SERVICES_LAMBDA_HONOUR_ARCHITECTURES", "true");
+                .WithEnvironment("FLOCI_SERVICES_LAMBDA_HONOUR_ARCHITECTURES", "true")
+                .WithEnvironment("FLOCI_SERVICES_RDS_ENDPOINTS_IN_VPC", "true");
             if (localAwsUseHttpEndpoints)
                 emulator.WithEnvironment("FLOCI_TLS_ENABLED", "false");
             var completionDependency = AddAwsBootstrap(emulator);

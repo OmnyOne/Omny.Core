@@ -4,6 +4,7 @@ import { extname, join, relative, resolve, sep } from "node:path";
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
+import { addManagedPostgres } from "./database.ts";
 
 type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
 type DeploymentBackend = { Name: string; Patterns: string[]; ArtifactDirectory: string };
@@ -19,6 +20,9 @@ type DeploymentManifest = {
     BackendTimeoutSeconds: number;
     Environment: Record<string, string>;
     EnvironmentReferences: Record<string, string>;
+    DatabaseMode: "managed" | "external" | "none";
+    DatabaseName: string;
+    DatabaseScripts: string[];
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -29,6 +33,10 @@ if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(manifest.ApplicationName) || manifest.App
     throw new Error("The application name must be a lowercase DNS-style name of at most 48 characters.");
 if (manifest.Backends.length < 1 || manifest.Routes.filter(route => route.Frontend).length !== 1)
     throw new Error("The deployment manifest must contain at least one backend and exactly one frontend.");
+if (!(manifest.DatabaseMode === "managed" || manifest.DatabaseMode === "external" || manifest.DatabaseMode === "none"))
+    throw new Error("The deployment manifest DatabaseMode must be managed, external, or none.");
+if (manifest.DatabaseMode !== "none" && !/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(manifest.DatabaseName))
+    throw new Error("The deployment database name must be a PostgreSQL identifier of at most 63 characters.");
 
 const target = manifest.Target;
 const region = manifest.Region;
@@ -50,9 +58,11 @@ const provider = target === "floci"
             apigateway: "https://localhost:4566",
             apigatewayv2: "https://localhost:4566",
             cloudfront: "https://localhost:4566",
+            ec2: "https://localhost:4566",
             iam: "https://localhost:4566",
             lambda: "https://localhost:4566",
             logs: "https://localhost:4566",
+            rds: "https://localhost:4566",
             s3: "https://localhost:4566",
             s3control: "https://localhost:4566",
             sts: "https://localhost:4566",
@@ -66,6 +76,12 @@ const provider = target === "floci"
         s3UsePathStyle: true
     })
     : new aws.Provider(`${appName}-provider`, { region });
+
+const config = new pulumi.Config();
+const managedDatabase = manifest.DatabaseMode === "managed"
+    ? addManagedPostgres(appName, target, manifest.DatabaseName, config.get("databaseUsername") ?? "omny",
+        config.requireSecret("databasePassword"), provider)
+    : undefined;
 
 const name = (value: string) => `${appName}-${value}`;
 const s3Bucket = new aws.s3.BucketV2(name("ui"), {
@@ -230,13 +246,19 @@ function createBackend(backend: DeploymentBackend) {
             policyArn: "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
         }, { provider })
         : undefined;
+    const vpcPolicy = managedDatabase
+        ? new aws.iam.RolePolicyAttachment(name(`${safe}-network-access`), {
+            role: role.name,
+            policyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+        }, { provider })
+        : undefined;
     const collectorLayer = target === "aws"
         ? (process.env.OMNY_ADOT_COLLECTOR_LAYER_ARN ??
             pulumi.interpolate`arn:aws:lambda:${region}:901920570463:layer:aws-otel-collector-arm64-ver-1-166-0:1`)
         : undefined;
     const environment: Record<string, pulumi.Input<string>> = {
         ...manifest.Environment,
-        ASPNETCORE_ENVIRONMENT: "Production",
+        ASPNETCORE_ENVIRONMENT: manifest.Environment.ASPNETCORE_ENVIRONMENT ?? "Production",
         ...(originSecret ? { OMNY_ORIGIN_SECRET: originSecret } : {}),
         OMNY_TRACE_SAMPLING_RATE: String(manifest.TraceSamplingRate),
         OTEL_SERVICE_NAME: name(safe),
@@ -246,7 +268,13 @@ function createBackend(backend: DeploymentBackend) {
             OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
         } : {})
     };
+    if (managedDatabase) {
+        environment.OMNY_DATABASE = managedDatabase.connectionString;
+        environment.OMNY_DB_NAME = manifest.DatabaseName;
+        if (manifest.DatabaseScripts.length > 0) environment.OMNY_DB_SCRIPTS = "/var/task/migrations";
+    }
     for (const [key, sourceName] of Object.entries(manifest.EnvironmentReferences)) {
+        if (managedDatabase && key === "OMNY_DATABASE") continue;
         const value = process.env[sourceName];
         if (value === undefined)
             throw new Error(`Backend environment '${key}' references missing host variable '${sourceName}'.`);
@@ -264,9 +292,10 @@ function createBackend(backend: DeploymentBackend) {
         loggingConfig: { logFormat: "Text" },
         timeout: manifest.BackendTimeoutSeconds,
         memorySize: manifest.BackendMemoryMb,
+        ...(managedDatabase ? { vpcConfig: managedDatabase.vpcConfig } : {}),
         environment: { variables: environment },
         tags: { application: appName, managedBy: "omny-core-aspire", target }
-    }, { provider, dependsOn: xrayPolicy ? [xrayPolicy] : [] });
+    }, { provider, dependsOn: [xrayPolicy, vpcPolicy].filter((item): item is aws.iam.RolePolicyAttachment => item !== undefined) });
     const api = new aws.apigatewayv2.Api(name(`${safe}-http`), {
         name: name(`${safe}-http`),
         protocolType: "HTTP"
