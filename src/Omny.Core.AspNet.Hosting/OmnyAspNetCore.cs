@@ -169,6 +169,17 @@ public static class OmnyAspNetCore
         if (options.EnableOpenApi ?? app.Environment.IsDevelopment())
             app.MapOpenApi("/api/openapi/{documentName}.json");
         app.UseOmnyRequestIdentity(aws);
+        if (aws)
+            // The Lambda adapter sends a null content type for empty responses, which function URLs may not accept.
+            app.Use((context, next) =>
+            {
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.ContentType ??= "text/plain; charset=utf-8";
+                    return Task.CompletedTask;
+                });
+                return next(context);
+            });
         if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
         {
             var expected = Encoding.UTF8.GetBytes(originSecret);

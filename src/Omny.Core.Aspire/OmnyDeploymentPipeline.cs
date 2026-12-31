@@ -13,8 +13,12 @@ internal sealed class OmnyDeploymentResource(
     OmnyApplicationDefinition[] applications,
     string appHostDirectory,
     double traceSamplingRate,
-    PostgresOptions? postgres) : Resource(name)
+    PostgresOptions? postgres,
+    OmnyDeploymentProfile profile,
+    OmnyDeploymentDatabaseMode databaseMode) : Resource(name)
 {
+    public OmnyDeploymentProfile Profile { get; } = profile;
+    public OmnyDeploymentDatabaseMode DatabaseMode { get; } = databaseMode;
     public string ApplicationName { get; } = applicationName;
     public OmnyDeploymentDefinition Definition { get; } = definition;
     public OmnyApplicationDefinition[] Applications { get; } = applications;
@@ -25,6 +29,23 @@ internal sealed class OmnyDeploymentResource(
 
 internal static class OmnyDeploymentPipeline
 {
+    public const string ProfileSetting = "OMNY_DEPLOY_PROFILE";
+
+    public static OmnyDeploymentProfile ResolveProfile(OmnyDeploymentProfile? configured, string? setting) =>
+        configured ?? setting?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "standard" => OmnyDeploymentProfile.Standard,
+            "minimum-cost" => OmnyDeploymentProfile.MinimumCost,
+            _ => throw new ArgumentException($"Unsupported {ProfileSetting} '{setting}'. Use 'standard' or 'minimum-cost'.")
+        };
+
+    public static OmnyDeploymentDatabaseMode ResolveDatabaseMode(OmnyDeploymentDatabaseMode? configured,
+        OmnyDeploymentProfile profile, OmnyDeploymentTarget target) => configured
+            ?? (profile == OmnyDeploymentProfile.MinimumCost && target == OmnyDeploymentTarget.Aws
+                ? OmnyDeploymentDatabaseMode.Neon : OmnyDeploymentDatabaseMode.Managed);
+
+    private static string ManifestName(OmnyDeploymentProfile profile) =>
+        profile == OmnyDeploymentProfile.MinimumCost ? "minimum-cost" : "standard";
 
     [AspireExportIgnore(Reason = "Deployment resources are registered by the shared AddOmnyApplication composition entry point.")]
     public static IResourceBuilder<OmnyDeploymentResource> AddOmnyDeployment(
@@ -36,6 +57,8 @@ internal static class OmnyDeploymentPipeline
         double traceSamplingRate,
         PostgresOptions? postgres)
     {
+        var profile = ResolveProfile(definition.Profile, builder.Configuration[ProfileSetting]);
+        var databaseMode = ResolveDatabaseMode(definition.DatabaseMode, profile, definition.Target);
         if (!System.Text.RegularExpressions.Regex.IsMatch(applicationName,
                 "^[a-z0-9]+(?:-[a-z0-9]+)*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)
             || applicationName.Length > 48)
@@ -56,9 +79,9 @@ internal static class OmnyDeploymentPipeline
                 throw new ArgumentException($"Deployment environment key '{key}' cannot be both a literal and a secret reference.", nameof(definition));
         }
 
-        if (definition.DatabaseMode != OmnyDeploymentDatabaseMode.None && postgres is null)
+        if (databaseMode != OmnyDeploymentDatabaseMode.None && postgres is null)
             throw new ArgumentException("PostgresOptions are required unless DatabaseMode is None.", nameof(postgres));
-        if (definition.DatabaseMode == OmnyDeploymentDatabaseMode.Neon && definition.Target != OmnyDeploymentTarget.Aws)
+        if (databaseMode == OmnyDeploymentDatabaseMode.Neon && definition.Target != OmnyDeploymentTarget.Aws)
             throw new ArgumentException("Neon databases are available for AWS deployments; use a managed database for emulators.", nameof(definition));
         if (definition.IdentityMode == OmnyDeploymentIdentityMode.Managed && definition.Target != OmnyDeploymentTarget.Aws)
             throw new ArgumentException("Managed Cognito identity is available for AWS deployments; use an external identity for emulators.", nameof(definition));
@@ -70,11 +93,11 @@ internal static class OmnyDeploymentPipeline
         if (definition.EventBackend is { } eventBackend
             && !applications.Any(application => !application.IsFrontend && application.Name == eventBackend))
             throw new ArgumentException($"EventBackend '{eventBackend}' must name a configured backend.", nameof(definition));
-        if (definition.EventBackend is not null && definition.DatabaseMode == OmnyDeploymentDatabaseMode.None)
+        if (definition.EventBackend is not null && databaseMode == OmnyDeploymentDatabaseMode.None)
             throw new ArgumentException("EventBackend requires a deployment database.", nameof(definition));
 
         var resource = new OmnyDeploymentResource($"{applicationName}-deployment", applicationName,
-            definition, applications, appHostDirectory, traceSamplingRate, postgres);
+            definition, applications, appHostDirectory, traceSamplingRate, postgres, profile, databaseMode);
         var publishStep = $"{applicationName}-publish-deployment-assets";
         var previewStep = $"{applicationName}-deployment-preview";
         var deployStep = $"{applicationName}-deployment-apply";
@@ -137,7 +160,7 @@ internal static class OmnyDeploymentPipeline
         var architecture = NativeBuild.ResolveArchitecture(resource.Definition.Architecture, resource.Definition.Target,
             NativeBuildHost.Current());
         var backendOutputs = new List<DeploymentBackend>();
-        var migrationFiles = resource.Definition.DatabaseMode != OmnyDeploymentDatabaseMode.None
+        var migrationFiles = resource.DatabaseMode != OmnyDeploymentDatabaseMode.None
             && resource.Postgres is { } postgres
             ? ResolveMigrationFiles(postgres, resource.AppHostDirectory)
             : [];
@@ -184,11 +207,12 @@ internal static class OmnyDeploymentPipeline
             resource.Definition.Target.ToString().ToLowerInvariant(), resource.TraceSamplingRate,
             uiDirectory, backendOutputs.ToArray(), routes, resource.Definition.BackendMemoryMb,
             resource.Definition.BackendTimeoutSeconds, resource.Definition.Environment,
-            resource.Definition.EnvironmentReferences, resource.Definition.DatabaseMode.ToString().ToLowerInvariant(),
+            resource.Definition.EnvironmentReferences, resource.DatabaseMode.ToString().ToLowerInvariant(),
             resource.Postgres?.DbName ?? "app", migrationFiles.Select(Path.GetFileName).ToArray()!,
             resource.Definition.IdentityMode.ToString().ToLowerInvariant(), resource.Definition.CognitoDomainPrefix,
             architecture == OmnyDeploymentArchitecture.X64 ? "x86_64" : "arm64", resource.Definition.EventBackend,
-            resource.Definition.EmailFrom, resource.Definition.EmailRegion, resource.Definition.AlertEmail);
+            resource.Definition.EmailFrom, resource.Definition.EmailRegion, resource.Definition.AlertEmail,
+            ManifestName(resource.Profile));
         var manifestPath = Path.Combine(outputRoot, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
@@ -228,7 +252,7 @@ internal static class OmnyDeploymentPipeline
             ["OMNY_PULUMI_CONFIG_FILE"] = configFile,
             ["AWS_REGION"] = resource.Definition.Region,
             ["AWS_DEFAULT_REGION"] = resource.Definition.Region,
-            ["OMNY_DEPLOY_DATABASE_MODE"] = resource.Definition.DatabaseMode.ToString().ToLowerInvariant(),
+            ["OMNY_DEPLOY_DATABASE_MODE"] = resource.DatabaseMode.ToString().ToLowerInvariant(),
             ["OMNY_DEPLOY_IDENTITY_MODE"] = resource.Definition.IdentityMode.ToString().ToLowerInvariant()
         };
         // Emulator state is disposable and always local. Shared AWS stacks can keep state in S3 instead.
@@ -317,7 +341,7 @@ internal static class OmnyDeploymentPipeline
         int BackendMemoryMb, int BackendTimeoutSeconds, Dictionary<string, string> Environment,
         Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts,
         string IdentityMode, string? CognitoDomainPrefix, string Architecture, string? EventBackend,
-        string? EmailFrom, string? EmailRegion, string? AlertEmail);
+        string? EmailFrom, string? EmailRegion, string? AlertEmail, string Profile);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 

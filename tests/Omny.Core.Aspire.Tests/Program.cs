@@ -27,6 +27,26 @@ Check(emulated.Length == 1 && Has(emulated[0], "--platform", "linux/arm64")
     && emulated[0].Arguments.Contains("/workspace/application/src/Api/Api.csproj"), "Other hosts do not build in the target container.");
 Console.WriteLine("PASS container build plan");
 
+Check(OmnyDeploymentPipeline.ResolveProfile(null, null) == OmnyDeploymentProfile.Standard
+    && OmnyDeploymentPipeline.ResolveProfile(null, "Minimum-Cost") == OmnyDeploymentProfile.MinimumCost
+    && OmnyDeploymentPipeline.ResolveProfile(OmnyDeploymentProfile.Standard, "minimum-cost") == OmnyDeploymentProfile.Standard,
+    "The deployment profile does not follow its setting.");
+try
+{
+    OmnyDeploymentPipeline.ResolveProfile(null, "cheap");
+    throw new InvalidOperationException("An unknown profile was accepted.");
+}
+catch (ArgumentException) { }
+Check(Database(null, OmnyDeploymentProfile.MinimumCost, OmnyDeploymentTarget.Aws) == OmnyDeploymentDatabaseMode.Neon
+    && Database(null, OmnyDeploymentProfile.MinimumCost, OmnyDeploymentTarget.Floci) == OmnyDeploymentDatabaseMode.Managed
+    && Database(null, OmnyDeploymentProfile.Standard, OmnyDeploymentTarget.Aws) == OmnyDeploymentDatabaseMode.Managed
+    && Database(OmnyDeploymentDatabaseMode.External, OmnyDeploymentProfile.MinimumCost, OmnyDeploymentTarget.Aws)
+        == OmnyDeploymentDatabaseMode.External, "The profile selects the wrong database.");
+Console.WriteLine("PASS deployment profile");
+
+static OmnyDeploymentDatabaseMode Database(OmnyDeploymentDatabaseMode? configured, OmnyDeploymentProfile profile,
+    OmnyDeploymentTarget target) => OmnyDeploymentPipeline.ResolveDatabaseMode(configured, profile, target);
+
 static NativeBuildCommand[] Plan(OmnyDeploymentArchitecture architecture, NativeBuildHost host) =>
     NativeBuild.Commands("/work/app/src/Api/Api.csproj", "/work/app/artifacts/api", "/work/app", "/work/core", architecture, true, host).ToArray();
 

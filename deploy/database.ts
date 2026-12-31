@@ -116,8 +116,10 @@ export function addManagedPostgres(applicationName: string, target: "aws" | "flo
         storageEncrypted: true,
         multiAz: false,
         backupRetentionPeriod: target === "aws" ? 7 : 0,
-        skipFinalSnapshot: true,
-        deletionProtection: false,
+        // Emulated databases are disposable. On AWS, turn protection off in a separate change before deleting the stack.
+        ...(target === "aws"
+            ? { skipFinalSnapshot: false, finalSnapshotIdentifier: physicalName("database-final"), deletionProtection: true }
+            : { skipFinalSnapshot: true, deletionProtection: false }),
         applyImmediately: true,
         tags: { ...tags, Name: physicalName("database") }
     }, { provider });

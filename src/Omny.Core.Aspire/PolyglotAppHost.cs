@@ -16,6 +16,14 @@ public enum OmnyDeploymentTarget
     Aws
 }
 
+public enum OmnyDeploymentProfile
+{
+    /// <summary>Private networking, API Gateway, and full alarms. Has a fixed monthly cost on AWS.</summary>
+    Standard,
+    /// <summary>Only services that scale to zero or stay within free allowances.</summary>
+    MinimumCost
+}
+
 public enum OmnyDeploymentDatabaseMode
 {
     /// <summary>Private PostgreSQL in its own network, with a NAT gateway for outbound calls. Has a fixed monthly cost on AWS.</summary>
@@ -80,7 +88,10 @@ public sealed class AwsEmulatorDefinition
 public sealed class OmnyDeploymentDefinition
 {
     public OmnyDeploymentTarget Target { get; init; } = OmnyDeploymentTarget.Floci;
-    public OmnyDeploymentDatabaseMode DatabaseMode { get; init; } = OmnyDeploymentDatabaseMode.Managed;
+    /// <summary>When unset, the OMNY_DEPLOY_PROFILE setting selects it: "standard" (default) or "minimum-cost".</summary>
+    public OmnyDeploymentProfile? Profile { get; init; }
+    /// <summary>When unset, the profile selects it: managed, or Neon for a minimum-cost AWS deployment.</summary>
+    public OmnyDeploymentDatabaseMode? DatabaseMode { get; init; }
     public OmnyDeploymentIdentityMode IdentityMode { get; init; } = OmnyDeploymentIdentityMode.External;
     public string? CognitoDomainPrefix { get; init; }
     public string Region { get; init; } = "ca-central-1";

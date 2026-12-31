@@ -9,6 +9,7 @@ import { addCognitoApplication } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
 import { addEventDelivery, lambdaLogGroup } from "./events.ts";
 import { lambdaAlarms } from "./monitoring.ts";
+import { addFunctionUrl } from "./function-url.ts";
 import { NeonDatabase, npgsqlConnectionString } from "./neon.ts";
 
 type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
@@ -35,6 +36,7 @@ type DeploymentManifest = {
     EmailFrom?: string;
     EmailRegion?: string;
     AlertEmail?: string;
+    Profile?: "standard" | "minimum-cost";
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -56,6 +58,9 @@ if (manifest.IdentityMode === "managed" && target !== "aws")
     throw new Error("Managed Cognito identity is available for AWS deployments; use an external identity for emulators.");
 if (manifest.DatabaseMode !== "none" && !/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(manifest.DatabaseName))
     throw new Error("The deployment database name must be a PostgreSQL identifier of at most 63 characters.");
+const minimumCost = manifest.Profile === "minimum-cost";
+if (manifest.Profile && manifest.Profile !== "standard" && !minimumCost)
+    throw new Error("The deployment manifest Profile must be standard or minimum-cost.");
 const architecture = manifest.Architecture ?? "arm64";
 if (architecture !== "arm64" && architecture !== "x86_64")
     throw new Error("The deployment manifest Architecture must be arm64 or x86_64.");
@@ -288,7 +293,7 @@ export const deploymentTarget = target;
 export const deploymentRegion = region;
 export const uiBucketName = s3Bucket.bucket;
 export const entrypoint = pulumi.interpolate`https://${distribution.domainName}`;
-export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.api.apiEndpoint]));
+export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.url]));
 export const backendNames = backendResources.map(item => item.function.name);
 export const neonProjectId = neonDatabase?.projectId;
 export const cognitoUserPoolId = cognito?.pool.id;
@@ -379,7 +384,7 @@ function createBackend(backend: DeploymentBackend) {
         apiRole: role, artifact: archive, variables: environment, layers, architecture, memoryMb: 512,
         vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
         handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws",
-        alarmActions, detailedAlarms: false
+        alarmActions, detailedAlarms: !minimumCost
     }) : undefined;
     if (logs) events?.subscribeRecovery(safe, logs);
     // Generated names cannot collide with functions that this stack does not own.
@@ -399,7 +404,8 @@ function createBackend(backend: DeploymentBackend) {
         tags
     }, { provider, dependsOn: [xrayPolicy, vpcPolicy, events?.apiSend].filter(item => item !== undefined) });
     if (logs) lambdaAlarms(name(safe), lambda.name, alarmActions, manifest.BackendTimeoutSeconds * 1000,
-        { provider }, false);
+        { provider }, !minimumCost);
+    if (minimumCost) return { name: safe, function: lambda, ...addFunctionUrl(name(safe), lambda, target, provider) };
     const api = new aws.apigatewayv2.Api(name(`${safe}-http`), {
         name: name(`${safe}-http`),
         protocolType: "HTTP"
@@ -431,7 +437,7 @@ function createBackend(backend: DeploymentBackend) {
     return {
         name: safe,
         function: lambda,
-        api,
+        url: api.apiEndpoint,
         domainName: endpoint.apply(value => value.hostname),
         originPath: endpoint.apply(value => value.pathname === "/" ? undefined : value.pathname)
     };
