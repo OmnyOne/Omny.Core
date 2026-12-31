@@ -168,6 +168,9 @@ internal static class OmnyDeploymentPipeline
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(bootstrap, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                     | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            // Symbols can be larger than the executable, and the function never reads them.
+            foreach (var symbols in Directory.EnumerateFiles(output).Where(path => Path.GetExtension(path) is ".dbg" or ".pdb"))
+                File.Delete(symbols);
             File.Copy(Path.Combine(coreRoot, "deploy", "collector.yaml"),
                 Path.Combine(output, "collector.yaml"), overwrite: true);
             backendOutputs.Add(new DeploymentBackend(backend.Name, backend.Patterns, output));

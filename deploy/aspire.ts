@@ -349,12 +349,9 @@ function createBackend(backend: DeploymentBackend) {
         vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
         handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws"
     }) : undefined;
-    if (logs) {
-        lambdaAlarms(name(safe), name(safe), [], manifest.BackendTimeoutSeconds * 1000, { provider });
-        events?.subscribeRecovery(safe, logs);
-    }
+    if (logs) events?.subscribeRecovery(safe, logs);
+    // Generated names cannot collide with functions that this stack does not own.
     const lambda = new aws.lambda.Function(name(safe), {
-        name: name(safe),
         role: role.arn,
         runtime: "provided.al2023",
         handler: "bootstrap",
@@ -369,6 +366,7 @@ function createBackend(backend: DeploymentBackend) {
         environment: { variables: { ...environment, ...events?.variables } },
         tags
     }, { provider, dependsOn: [xrayPolicy, vpcPolicy, events?.apiSend].filter(item => item !== undefined) });
+    if (logs) lambdaAlarms(name(safe), lambda.name, [], manifest.BackendTimeoutSeconds * 1000, { provider });
     const api = new aws.apigatewayv2.Api(name(`${safe}-http`), {
         name: name(`${safe}-http`),
         protocolType: "HTTP"
