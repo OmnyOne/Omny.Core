@@ -132,3 +132,11 @@ test("a stack can read the outputs of the Neon resource", () => {
     for (const output of [database.projectId, database.defaultBranchId, database.branchId, database.connectionString])
         assert.ok(pulumi.Output.isInstance(output));
 });
+
+test("deploying again with the same settings keeps the database", async () => {
+    const provider = createNeonProvider();
+    const provisioned = { ...inputs, parentBranchId: "br_main", projectId: "project_test", defaultBranchId: "br_main",
+        branchId: "br_ci", connectionString: "postgresql://db", createdProject: true, createdBranch: true };
+    assert.deepEqual(await provider.diff!("project_test/br_ci", provisioned, inputs), { changes: false });
+    assert.deepEqual((await provider.diff!("project_test/br_ci", provisioned, { ...inputs, pgVersion: 20 })).replaces, ["pgVersion"]);
+});

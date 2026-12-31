@@ -225,7 +225,8 @@ export function createNeonProvider(fetcher?: Fetcher):
         async diff(_id, olds, news) {
             const replace = ["orgId", "regionId", "projectName", "branchName", "parentBranchId", "databaseName", "roleName",
                 "pgVersion", "pooled", "minCu", "maxCu", "suspendTimeoutSeconds", "deleteProjectOnDestroy"] as const;
-            const replaces = replace.filter(field => olds[field] !== news[field]);
+            // Provisioning fills in the parent branch, so an unset input is not a change.
+            const replaces = replace.filter(field => news[field] !== undefined && olds[field] !== news[field]);
             return {
                 changes: replaces.length > 0 || olds.apiKey !== news.apiKey,
                 ...(replaces.length ? { replaces: [...replaces], deleteBeforeReplace: true } : {})
