@@ -77,7 +77,8 @@ internal static class NativeBuild
             .. host.User is { } user ? new[] { "--user", user } : [],
             .. mounts, "--volume", $"{host.DotnetRoot}:{host.DotnetRoot}:ro",
             "--workdir", applicationRoot, "--env", $"OMNY_CORE_ROOT={coreRoot}", "--env", "DOTNET_CLI_HOME=/tmp/dotnet-cli",
-            "--env", $"NUGET_PACKAGES={host.PackagesRoot}",
+            // The host user has no home directory in the image, and .NET keeps its lock files there.
+            "--env", "HOME=/tmp", "--env", $"NUGET_PACKAGES={host.PackagesRoot}",
             $"{CrossImage}-{(arm ? "arm64" : "amd64")}",
             $"{host.DotnetRoot}/dotnet", "publish", project, "--no-restore", "--configuration", "Release", .. settings,
             "-p:StripSymbols=true", $"-p:SysRoot=/crossrootfs/{(arm ? "arm64" : "x64")}", "-p:LinkerFlavor=lld",

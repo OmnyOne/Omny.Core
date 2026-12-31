@@ -14,7 +14,7 @@ Console.WriteLine("PASS architecture selection");
 
 var cross = Plan(OmnyDeploymentArchitecture.Arm64, linux);
 Check(cross.Length == 2 && cross[0].FileName == "dotnet" && cross[0].Arguments[0] == "restore", "Packages are not restored on the host.");
-Check(Has(cross[1], "--network", "none") && Has(cross[1], "--user", "1001:1001") && cross[1].Arguments.Contains("--no-restore"),
+Check(Has(cross[1], "--network", "none") && Has(cross[1], "--user", "1001:1001") && Has(cross[1], "--env", "HOME=/tmp") && cross[1].Arguments.Contains("--no-restore"),
     "The cross-compile step can use the network or writes files as another user.");
 Check(cross[1].Arguments.Contains("linux-arm64") && cross[1].Arguments.Contains("-p:SysRoot=/crossrootfs/arm64"),
     "The ARM64 build does not use the ARM64 system root.");
