@@ -115,7 +115,7 @@ export function addManagedPostgres(applicationName: string, target: "aws" | "flo
         publiclyAccessible: false,
         storageEncrypted: true,
         multiAz: false,
-        backupRetentionPeriod: 0,
+        backupRetentionPeriod: target === "aws" ? 7 : 0,
         skipFinalSnapshot: true,
         deletionProtection: false,
         applyImmediately: true,

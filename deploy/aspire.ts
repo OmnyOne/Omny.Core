@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
+import { uiCacheControl } from "./cache.ts";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
 import { addCognitoApplication } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
@@ -252,7 +253,7 @@ for (const file of walk(manifest.UiDirectory)) {
         key,
         source: new pulumi.asset.FileAsset(file),
         contentType: contentType(file),
-        cacheControl: key === "index.html" ? "no-cache" : "public,max-age=31536000,immutable"
+        cacheControl: uiCacheControl(key)
     }, { provider });
 }
 
@@ -306,7 +307,10 @@ function createBackend(backend: DeploymentBackend) {
             OPENTELEMETRY_COLLECTOR_CONFIG_URI: "/var/task/collector.yaml",
             OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4318",
             OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
-        } : {})
+        } : {
+            // Containers cannot reach the emulator through localhost. This is its alias on the shared Docker network.
+            AWS_ENDPOINT_URL_SQS: "http://aws-local:4566"
+        })
     };
     if (cognito) {
         environment.OMNY_DEFAULT_OIDC_ISSUER = cognito.issuer;
