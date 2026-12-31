@@ -1,5 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { Agent } from "node:https";
+
+// The AWS SDK creates its own agent, which ignores HTTPS_PROXY unless told to read it.
+const connection = () => ({ requestHandler: { httpsAgent: new Agent({ keepAlive: true, proxyEnv: process.env }) } });
 
 /**
  * Keeps an S3-backed stack recoverable from any machine. Pulumi stores the state itself. The passphrase that
@@ -34,8 +38,8 @@ export function remoteState({ bucket, application, stack, passphraseFile, config
 export async function awsStateClient(region) {
     const { S3Client, GetObjectCommand, PutObjectCommand } = await import("@aws-sdk/client-s3");
     const { SSMClient, GetParameterCommand, PutParameterCommand } = await import("@aws-sdk/client-ssm");
-    const s3 = new S3Client({ region });
-    const ssm = new SSMClient({ region });
+    const s3 = new S3Client({ region, ...connection() });
+    const ssm = new SSMClient({ region, ...connection() });
     const optional = async (names, action) => {
         try { return await action(); }
         catch (error) {
@@ -61,7 +65,7 @@ export async function awsStateClient(region) {
 export async function createStateBucket(bucket, region) {
     const { S3Client, CreateBucketCommand, HeadBucketCommand, PutBucketVersioningCommand, PutPublicAccessBlockCommand } =
         await import("@aws-sdk/client-s3");
-    const s3 = new S3Client({ region });
+    const s3 = new S3Client({ region, ...connection() });
     try {
         await s3.send(new HeadBucketCommand({ Bucket: bucket }));
         console.log(`State bucket '${bucket}' already exists.`);
