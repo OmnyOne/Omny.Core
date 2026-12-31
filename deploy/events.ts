@@ -1,5 +1,6 @@
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
+import type { FunctionPackage } from "./packages.ts";
 import { lambdaAlarms, queueAlarms, sweepAlarm } from "./monitoring.ts";
 
 type Handler = { events: string[]; zip?: string };
@@ -14,7 +15,7 @@ export function lambdaLogGroup(name: string, prefix = "", options: pulumi.Custom
 export type EventDeliveryOptions = {
     apiRole: aws.iam.Role;
     /** Archive or directory holding a bootstrap that consumes events when OMNY_EVENT_CONSUMER is set. */
-    artifact: pulumi.asset.Archive | string;
+    artifact: pulumi.asset.Archive | string | FunctionPackage;
     handlers?: Record<string, Handler>;
     /** Settings every consumer needs, such as its database connection. */
     variables: Record<string, pulumi.Input<string>>;
@@ -42,8 +43,9 @@ export function addEventDelivery(options: EventDeliveryOptions) {
         detailedAlarms = true, sweepSchedule = "cron(0 9 * * ? *)" } = options;
     const prefix = options.namePrefix ?? "";
     const scoped = { provider };
-    const archive = (value: pulumi.asset.Archive | string) =>
-        typeof value === "string" ? new pulumi.asset.FileArchive(value) : value;
+    const source = (value: pulumi.asset.Archive | string | FunctionPackage) =>
+        typeof value === "string" ? { code: new pulumi.asset.FileArchive(value) }
+            : pulumi.asset.Archive.isInstance(value) ? { code: value } : value;
     const configured = options.handlers ?? {};
     const handlers: Record<string, Handler> = { ...configured, default: configured.default ?? { events: [] } };
     const destinations = new Map<string, string>();
@@ -83,7 +85,7 @@ export function addEventDelivery(options: EventDeliveryOptions) {
     }
 
     const alarms: aws.cloudwatch.MetricAlarm[] = [];
-    function createFunction(name: string, code: pulumi.asset.Archive | string, logs?: aws.cloudwatch.LogGroup,
+    function createFunction(name: string, code: pulumi.asset.Archive | string | FunctionPackage, logs?: aws.cloudwatch.LogGroup,
         consume?: aws.sqs.Queue) {
         const role = new aws.iam.Role(`${prefix}event-${name}-role`, {
             assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" }), tags
@@ -109,7 +111,7 @@ export function addEventDelivery(options: EventDeliveryOptions) {
         }
         const fn = new aws.lambda.Function(`${prefix}event-${name}`, {
             runtime: "provided.al2023", handler: "bootstrap", architectures: [options.architecture ?? "arm64"],
-            code: archive(code), role: role.arn, vpcConfig, timeout: 30, memorySize: options.memoryMb ?? 256,
+            ...source(code), role: role.arn, vpcConfig, timeout: 30, memorySize: options.memoryMb ?? 256,
             layers,
             tracingConfig: { mode: operations ? "Active" : "PassThrough" },
             loggingConfig: { ...(logs ? { logGroup: logs.name } : {}), logFormat: "Text" },

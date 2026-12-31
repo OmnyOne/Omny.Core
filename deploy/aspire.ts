@@ -10,6 +10,7 @@ import { addManagedPostgres } from "./database.ts";
 import { addEventDelivery, lambdaLogGroup } from "./events.ts";
 import { lambdaAlarms } from "./monitoring.ts";
 import { addFunctionUrl } from "./function-url.ts";
+import { addPackageBucket } from "./packages.ts";
 import { defaultNeonPgVersion, NeonDatabase, npgsqlConnectionString } from "./neon.ts";
 
 type DeploymentRoute = { Origin: string; Pattern: string; Frontend: boolean };
@@ -149,6 +150,8 @@ if (alerts) new aws.sns.TopicSubscription(name("alerts-email"), {
     topic: alerts.arn, protocol: "email", endpoint: manifest.AlertEmail!
 }, { provider });
 const alarmActions = alerts ? [alerts.arn] : [];
+const uploadPackage = addPackageBucket(name("packages"),
+    { application: appName, managedBy: "omny-core-aspire", target }, provider);
 const s3Bucket = new aws.s3.BucketV2(name("ui"), {
     bucket: bucketName,
     forceDestroy: true,
@@ -372,14 +375,14 @@ function createBackend(backend: DeploymentBackend) {
         environment.OMNY_EMAIL_REGION = manifest.EmailRegion ?? region;
     }
     const tags = { application: appName, managedBy: "omny-core-aspire", target };
-    const archive = new pulumi.asset.FileArchive(resolve(backend.ArtifactDirectory));
+    const code = uploadPackage(safe, resolve(backend.ArtifactDirectory));
     const layers = collectorLayer ? [collectorLayer] : [];
     const emailPolicy = manifest.EmailFrom && target === "aws" ? sendEmailPolicy(manifest.EmailFrom) : undefined;
     if (emailPolicy) new aws.iam.RolePolicy(name(`${safe}-email`), { role: role.id, policy: emailPolicy }, { provider });
     const logs = target === "aws" ? lambdaLogGroup(safe, `${appName}-`, { provider }) : undefined;
     // The event functions reuse this backend's archive and settings. OMNY_EVENT_CONSUMER selects their role.
     const events = manifest.EventBackend === backend.Name ? addEventDelivery({
-        apiRole: role, artifact: archive, variables: environment, layers, architecture, memoryMb: 512,
+        apiRole: role, artifact: code, variables: environment, layers, architecture, memoryMb: 512,
         vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
         handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws",
         alarmActions, detailedAlarms: !minimumCost
@@ -391,7 +394,7 @@ function createBackend(backend: DeploymentBackend) {
         runtime: "provided.al2023",
         handler: "bootstrap",
         architectures: [architecture],
-        code: archive,
+        ...code,
         layers,
         tracingConfig: { mode: target === "aws" ? "Active" : "PassThrough" },
         loggingConfig: { ...(logs ? { logGroup: logs.name } : {}), logFormat: "Text" },
