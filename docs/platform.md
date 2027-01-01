@@ -71,6 +71,12 @@ The ASP.NET Core host looks up tenant domains and profiles through `CachedTenant
 
 Role changes made through `ITenantRoleManagement` take effect at once. Each change invalidates the entry before and after writing, and an invalidation changes its version, so a load that started earlier cannot restore the old roles. A failed read or fill falls back to the database. A failed invalidation fails the change. Edits made directly in the database appear when the entry expires: after one minute for roles and five minutes for tenant definitions. Sessions, lists of role holders, and missing entries are not cached.
 
+## Groups and broadcasts
+
+`Omny.Core.Messaging` holds named groups of members, sends a message to everyone or to any mix of groups and individuals, and keeps the history. The product owns its members: it implements `IMemberContacts` and passes a group's ID to whatever else it stores about the group. It adds `src/Omny.Core.Messaging/migrations` to `AdditionalScriptsDirectories`, maps its own routes and permissions onto `Broadcasts`, and registers its handlers with `Broadcasts.Register`.
+
+A broadcast stores its audience as data, not as a sentence: whether it went to everyone, the chosen groups with their names at that time, and how many members were added individually who were in none of those groups. The product words it, so it can be translated. The recipients are recorded when the message is queued, so later changes to a group do not alter history. Subjects, bodies, and group names are kept as written.
+
 ## Decisions for later iterations
 
 See the [roadmap and tenant customization pattern](roadmap.md) for the implemented scheduling example, proposed sequence, and open questions.

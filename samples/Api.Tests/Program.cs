@@ -282,6 +282,9 @@ await sql.ExecuteAsync(tenant, new SqlStatement("DELETE FROM omny_outbox WHERE s
     new SqlParameter("source", "batch-" + tenant.Id)), default);
 Console.WriteLine("PASS batch outbox enqueue");
 
+await MessagingChecks.RunAsync(database, sql, events);
+Console.WriteLine("PASS groups, broadcast audiences, delivery, and recipient history");
+
 if (Environment.GetEnvironmentVariable("OMNY_TEST_SQS_ENDPOINT") is { } endpoint)
 {
     using var dynamo = new AmazonDynamoDBClient(new BasicAWSCredentials("test", "test"),
