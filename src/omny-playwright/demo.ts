@@ -45,7 +45,7 @@ export interface Presenter {
   /** A short label beside an element. */
   note(target: Locator, text: string, milliseconds?: number): Promise<void>;
   /**
-   * A title card that covers the page. Work given as `meanwhile`, such as going to the next page and waiting for it,
+   * A title card that covers the page until the next action that shows it, or the next card. Work given as `meanwhile`, such as going to the next page and waiting for it,
    * happens behind the card, so a viewer does not watch it load. It runs even when nothing is drawn.
    */
   chapter(title: string, description?: string, meanwhile?: () => Promise<void>, look?: CardLook): Promise<void>;
@@ -121,9 +121,28 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
   await page.evaluate(installPointer);
   mkdirSync(dirname(options.video), { recursive: true });
   const theme = { background: "#10141b", text: "#fff", muted: "#c3cad6", accent: "#ffd54a", ...options.theme };
-  let cover: { dispose(): Promise<void> } | undefined;
+  /** The title card that is up, if one is. */
+  let cover: { start: number; text: string; overlay: { dispose(): Promise<void> } } | undefined;
+  let cards = 0;
+  /**
+   * Puts a card over the page. An overlay is drawn again only after a new document has painted, so each new document
+   * also draws the card itself before its first paint. Without that the page shows through for a frame.
+   */
+  async function coverWith(content: Card) {
+    const markup = card(content, theme);
+    const id = `omny-demo-card-${++cards}`;
+    const underlay = await page.addInitScript(drawUnderCard, { id, markup });
+    const overlay = await page.screencast.showOverlay(markup);
+    return { async dispose() {
+      await underlay.dispose();
+      await page.evaluate(id => document.getElementById(id)?.remove(), id);
+      await overlay.dispose();
+    } };
+  }
   if (annotations && options.opening) {
-    cover = await page.screencast.showOverlay(card(options.opening, theme));
+    const { title, description } = options.opening;
+    cover = { start: 0, text: cardText(title, description),
+      overlay: await coverWith(options.opening) };
     // Drawn before the first frame is taken.
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   }
@@ -137,8 +156,11 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
     Math.max(2200, (title.length + (description?.length ?? 0)) * 40) * pace;
 
   async function uncover() {
-    await cover?.dispose();
+    if (!cover) return;
+    const { start, text, overlay } = cover;
     cover = undefined;
+    cues.push({ start, end: Date.now() - started, text });
+    await overlay.dispose();
   }
 
   async function glide(to: { x: number; y: number }) {
@@ -158,6 +180,7 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
   }
 
   async function reach(target: Locator) {
+    await uncover();
     await target.waitFor({ state: "visible" });
     await target.evaluate(element => {
       const box = element.getBoundingClientRect();
@@ -211,7 +234,6 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
   if (cover && options.opening) {
     const { title, description } = options.opening;
     await page.waitForTimeout(Math.round(reading(title, description)));
-    cues.push({ start: 0, end: Date.now() - started, text: description ? `${title}\n${description}` : title });
   }
 
   return {
@@ -264,12 +286,13 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
       await wait(500);
     },
     async say(text) {
-      await endCue();
       if (!annotations) {
         await wait(600);
         return;
       }
       const overlay = await page.screencast.showOverlay(subtitle(text));
+      await endCue();
+      await uncover();
       open = { start: Date.now() - started, text, overlay };
       await wait(Math.max(1600, text.length * 45));
     },
@@ -286,24 +309,25 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
       await overlay.dispose();
     },
     async chapter(title, description, meanwhile, look) {
-      await endCue();
       if (!annotations) {
+        await endCue();
         await meanwhile?.();
         await wait(500);
         return;
       }
       const start = Date.now() - started;
-      const overlay = await page.screencast.showOverlay(card({ ...look, title, description }, theme));
+      await endCue();
+      // The new card goes up before the old one comes down.
+      const overlay = await coverWith({ ...look, title, description });
       await uncover();
-      try {
-        await meanwhile?.();
-        await page.waitForTimeout(Math.round(Math.max(600 * pace, reading(title, description) - (Date.now() - started - start))));
-      } finally {
-        await overlay.dispose();
-      }
-      cues.push({ start, end: Date.now() - started, text: description ? `${title}\n${description}` : title });
+      cover = { start, text: cardText(title, description), overlay };
+      await meanwhile?.();
+      await page.waitForTimeout(Math.round(Math.max(600 * pace, reading(title, description) - (Date.now() - started - start))));
     },
-    pause: wait,
+    async pause(milliseconds) {
+      await uncover();
+      await wait(milliseconds);
+    },
     async stop() {
       await endCue();
       await uncover();
@@ -429,6 +453,28 @@ function subtitle(text: string): string {
   return '<div style="position:fixed;left:0;right:0;bottom:28px;display:flex;justify-content:center;pointer-events:none">'
     + `<div style="max-width:78%;background:rgba(12,14,18,.86);color:#fff;border-radius:10px;padding:10px 20px;`
     + `font:500 22px/1.4 ${font};text-align:center">${html(text)}</div></div>`;
+}
+
+const cardText = (title: string, description?: string) => description ? `${title}\n${description}` : title;
+
+/** Runs in the page, before it paints. */
+function drawUnderCard({ id, markup }: { id: string; markup: string }) {
+  if (window !== window.top) return;
+  const under = document.createElement("div");
+  under.id = id;
+  under.setAttribute("aria-hidden", "true");
+  under.style.cssText = "position:fixed;inset:0;z-index:2147483646;pointer-events:none";
+  under.innerHTML = markup;
+  if (document.documentElement) {
+    document.documentElement.append(under);
+    return;
+  }
+  // This early a new document can have no root element yet.
+  new MutationObserver((_, observer) => {
+    if (!document.documentElement) return;
+    observer.disconnect();
+    document.documentElement.append(under);
+  }).observe(document, { childList: true });
 }
 
 function card({ title, description, eyebrow, image }: Card, theme: Required<Theme>): string {

@@ -65,7 +65,7 @@ await recording.stop(); // demo.webm and demo.vtt
 
 A recording draws a pointer that travels on a curved path to what it clicks, types key by key, and draws the choices of
 a select, which the browser's own drop-down leaves out of a screencast. It clicks only once its target holds still. `chapter`, `say` and `note` add title cards,
-subtitles and labels. A title card can cover the next page while it loads, and an `opening` card is up from the first frame. Cards take a color
+subtitles and labels. A title card can cover the next page while it loads, and stays until the next action shows the page, and an `opening` card is up from the first frame. Cards take a color
 theme, a short line above the title, and an image. Subtitles are shown in the video and saved as WebVTT beside it.
 
 Set `OMNY_DEMO_ANNOTATIONS=0`, or pass `annotations: false`, to record only the pages and the pointer.

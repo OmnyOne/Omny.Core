@@ -104,10 +104,14 @@ test("an opening card covers the page from the start and is counted as a subtitl
   const opening = { title: "Opening", description: "Before anything else", eyebrow: "Sample" };
   const recording = await record(page, { video: testInfo.outputPath("open.webm"), annotations: true, pace: 0.2, opening,
     theme: { background: "#123456" } });
-  expect(recording.cues).toEqual([{ start: 0, end: expect.any(Number), text: "Opening\nBefore anything else" }]);
+  // The card stays up, so its subtitle is still open.
+  expect(recording.cues).toEqual([]);
   await recording.chapter("Next");
+  expect(recording.cues).toEqual([{ start: 0, end: expect.any(Number), text: "Opening\nBefore anything else" }]);
+  await recording.say("Back to the page");
+  expect(recording.cues.map(cue => cue.text)).toEqual(["Opening\nBefore anything else", "Next"]);
   await recording.stop();
-  expect(recording.cues).toHaveLength(2);
+  expect(recording.cues).toHaveLength(3);
 });
 
 test("an environment variable turns annotations off", () => {
@@ -123,4 +127,20 @@ test("subtitle times and pointer paths", () => {
   expect(path(1)).toEqual({ x: 300, y: 100 });
   // The path curves away from the straight line.
   expect(Math.abs(path(0.5).y - 50)).toBeGreaterThan(5);
+});
+
+test("a page loaded behind a title card draws the card before its own content", async ({ page }, testInfo) => {
+  await page.setContent("<p>First</p>");
+  const recording = await record(page, { video: testInfo.outputPath("behind.webm"), pace: 0.05 });
+  const next = "data:text/html,<script>window.covered = !!document.querySelector('[id^=omny-demo-card]')</script><p>Next</p>";
+  await recording.chapter("Meanwhile", undefined, async () => {
+    await page.goto(next);
+    expect(await page.evaluate(() => (window as unknown as { covered: boolean }).covered)).toBe(true);
+  });
+  // Nothing is left behind once the page is shown, on this page or the next one.
+  await recording.say("There it is");
+  await expect(page.locator("[id^=omny-demo-card]")).toHaveCount(0);
+  await page.goto(next);
+  expect(await page.evaluate(() => (window as unknown as { covered: boolean }).covered)).toBe(false);
+  await recording.stop();
 });
