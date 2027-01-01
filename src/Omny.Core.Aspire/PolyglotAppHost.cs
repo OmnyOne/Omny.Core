@@ -42,6 +42,12 @@ public enum OmnyDeploymentIdentityMode
     None
 }
 
+public enum OmnyDeploymentDns
+{
+    Manual,
+    Cloudflare
+}
+
 public enum OmnyDeploymentArchitecture
 {
     /// <summary>ARM64, except on x64 hosts that deploy to a local emulator, which cannot run ARM64 functions.</summary>
@@ -99,6 +105,11 @@ public sealed class OmnyDeploymentDefinition
     /// have one. Leave it empty to use the distribution's address.
     /// </summary>
     public string? PublicDomain { get; init; }
+    /// <summary>
+    /// Who creates the records for <see cref="PublicDomain"/>. Cloudflare needs <c>CLOUDFLARE_API_TOKEN</c> and
+    /// <c>CLOUDFLARE_ZONE_ID</c> in the environment that deploys.
+    /// </summary>
+    public OmnyDeploymentDns Dns { get; init; } = OmnyDeploymentDns.Manual;
     public string Region { get; init; } = "ca-central-1";
     public string ApplicationRoot { get; init; } = "";
     public string CoreRoot { get; init; } = "";

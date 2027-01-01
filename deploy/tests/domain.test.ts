@@ -25,7 +25,7 @@ test("a public domain covers its subdomains and lists the DNS records it needs",
     assert.deepEqual(site.aliases, ["app.example.test", "*.app.example.test"]);
     assert.equal(await value(site.certificateArn), "arn:certificate");
     assert.equal(await value(site.domain), "app.example.test");
-    assert.deepEqual(await value(site.records("edge.cloudfront.net")), [
+    assert.deepEqual(await value(site.connect("edge.cloudfront.net")), [
         { name: "app.example.test", type: "CNAME", value: "edge.cloudfront.net" },
         { name: "*.app.example.test", type: "CNAME", value: "edge.cloudfront.net" },
         { name: "_check.app.example.test", type: "CNAME", value: "_answer.acm-validations.aws" }

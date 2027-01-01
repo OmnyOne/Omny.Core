@@ -7,6 +7,7 @@ import { uiCacheControl } from "./cache.ts";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
 import { addCognitoApplication, generateCognitoDomainPrefix } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
+import { checkCloudflareNames } from "./cloudflare-dns.ts";
 import { addPublicDomain } from "./domain.ts";
 import { addEventDelivery, lambdaLogGroup } from "./events.ts";
 import { lambdaAlarms } from "./monitoring.ts";
@@ -40,6 +41,7 @@ type DeploymentManifest = {
     AlertEmail?: string;
     Profile?: "standard" | "minimum-cost";
     PublicDomain?: string;
+    Dns?: "manual" | "cloudflare";
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -133,9 +135,14 @@ const neonDatabase = manifest.DatabaseMode === "neon" ? new NeonDatabase(`${appN
     deleteProjectOnDestroy: true
 }, { protect: config.getBoolean("protectNeonProject") ?? true }) : undefined;
 const managedIdentity = manifest.IdentityMode === "managed";
+const dnsZone = target === "aws" && manifest.PublicDomain && manifest.Dns === "cloudflare"
+    ? { apiToken: required("CLOUDFLARE_API_TOKEN"), zoneId: required("CLOUDFLARE_ZONE_ID") }
+    : undefined;
+// Stop here, before any change, if the domain is used for something else.
+if (dnsZone) await checkCloudflareNames(dnsZone.apiToken, dnsZone.zoneId, [manifest.PublicDomain!, `*.${manifest.PublicDomain}`]);
 // Emulators have no public DNS, so only the backend learns the domain there.
 const site = target === "aws" && manifest.PublicDomain
-    ? addPublicDomain(manifest.PublicDomain, `${appName}-domain`, { application: appName, managedBy: "omny-core-aspire", target }, region, provider)
+    ? addPublicDomain(manifest.PublicDomain, `${appName}-domain`, { application: appName, managedBy: "omny-core-aspire", target }, region, provider, dnsZone)
     : undefined;
 // Sign-in moves to the domain only once its certificate is issued, so a missing DNS record cannot break a running site.
 const publicDomain: pulumi.Input<string> = site?.domain ?? config.get("publicDomain") ?? `${appName}.invalid`;
@@ -305,7 +312,7 @@ export const deploymentRegion = region;
 export const uiBucketName = s3Bucket.bucket;
 export const entrypoint = site ? pulumi.interpolate`https://${site.domain}` : pulumi.interpolate`https://${distribution.domainName}`;
 /** The records that the domain's DNS provider needs, without a proxy in front of them. */
-export const dnsRecords = site?.records(distribution.domainName);
+export const dnsRecords = site?.connect(distribution.domainName);
 export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.url]));
 export const backendNames = backendResources.map(item => item.function.name);
 export const neonProjectId = neonDatabase?.projectId;

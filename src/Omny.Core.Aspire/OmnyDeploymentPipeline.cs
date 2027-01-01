@@ -219,7 +219,8 @@ internal static class OmnyDeploymentPipeline
             resource.Definition.IdentityMode.ToString().ToLowerInvariant(), resource.Definition.CognitoDomainPrefix,
             architecture == OmnyDeploymentArchitecture.X64 ? "x86_64" : "arm64", resource.Definition.EventBackend,
             resource.Definition.EmailFrom, resource.Definition.EmailRegion, resource.Definition.AlertEmail,
-            ManifestName(resource.Profile), resource.Definition.PublicDomain);
+            ManifestName(resource.Profile), resource.Definition.PublicDomain,
+            resource.Definition.Dns.ToString().ToLowerInvariant());
         var manifestPath = Path.Combine(outputRoot, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
@@ -348,7 +349,7 @@ internal static class OmnyDeploymentPipeline
         int BackendMemoryMb, int BackendTimeoutSeconds, Dictionary<string, string> Environment,
         Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts,
         string IdentityMode, string? CognitoDomainPrefix, string Architecture, string? EventBackend,
-        string? EmailFrom, string? EmailRegion, string? AlertEmail, string Profile, string? PublicDomain);
+        string? EmailFrom, string? EmailRegion, string? AlertEmail, string Profile, string? PublicDomain, string Dns);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 
