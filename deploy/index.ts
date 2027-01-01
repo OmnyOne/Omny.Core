@@ -4,7 +4,7 @@ import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 import { addEventDelivery, lambdaLogGroup } from "./events.js";
 import { lambdaAlarms } from "./monitoring.js";
-import { NeonDatabase } from "./neon.js";
+import { defaultNeonPgVersion, NeonDatabase, npgsqlConnectionString } from "./neon.js";
 import { addCognitoApplication } from "./cognito.js";
 import { apiOriginId, apiOriginsForRoutes, cloudFrontApiRouteTarget, parseApiOriginEndpoints } from "./origins.js";
 
@@ -65,7 +65,7 @@ function deployAws() {
     let neonDatabase: NeonDatabase | undefined;
     if (!database) {
         neonDatabase = provisionNeonDatabase();
-        database = neonDatabase.connectionString;
+        database = pulumi.secret(neonDatabase.connectionString.apply(npgsqlConnectionString));
     }
     const tenantConfiguration = config.getSecret("tenants") ?? pulumi.secret("{}");
     const managedOriginName = process.env.OMNY_MANAGED_API_ORIGIN ?? "api";
@@ -96,7 +96,16 @@ function deployAws() {
     const tracePolicy = new aws.iam.RolePolicyAttachment("api-tracing", {
         role: role.name, policyArn: "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
     });
-    const outbox = addEventDelivery(role, database, vpcConfig, config.getSecret("tenantDatabases") ?? "{}", telemetry, alarmActions);
+    const eventArtifact = process.env.OMNY_EVENT_LAMBDA_ZIP;
+    if (!eventArtifact) throw new Error("Set OMNY_EVENT_LAMBDA_ZIP to the native event handler archive.");
+    const databases = {
+        OMNY_DATABASE: database,
+        OMNY_TENANT_DATABASES_JSON: config.getSecret("tenantDatabases") ?? "{}"
+    };
+    const outbox = addEventDelivery({
+        apiRole: role, artifact: eventArtifact, handlers: JSON.parse(process.env.OMNY_EVENT_HANDLERS ?? "{}"),
+        variables: { ...databases, ...telemetry.variables }, layers: telemetry.layers, vpcConfig, alarmActions
+    });
     const apiLogs = lambdaLogGroup("api");
     outbox.subscribeRecovery("api", apiLogs);
     const lambda = new aws.lambda.Function("api", {
@@ -116,6 +125,7 @@ function deployAws() {
             AWS_LWA_PORT: "8080",
             AWS_LWA_READINESS_CHECK_PATH: "/_omny/lambda",
             ASPNETCORE_HTTP_PORTS: "8080",
+            ...databases,
             ...outbox.variables,
             ...telemetry.variables,
             OTEL_SERVICE_NAME: "omny-api",
@@ -212,6 +222,7 @@ function provisionNeonDatabase() {
         branchName,
         databaseName: config.get("neonDatabaseName") ?? "neondb",
         roleName: config.get("neonRoleName") ?? "neondb_owner",
+        pgVersion: config.getNumber("neonPgVersion") ?? defaultNeonPgVersion,
         pooled: true,
         minCu: config.getNumber("neonMinCu") ?? 0.25,
         maxCu: config.getNumber("neonMaxCu") ?? 2,

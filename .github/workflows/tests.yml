@@ -21,6 +21,12 @@ jobs:
           node-version: 24
       - run: dotnet build src/Omny.Core.slnx
       - run: dotnet run --project tests/Omny.Core.Routing.Tests --no-build
+      - run: dotnet run --project tests/Omny.Core.Email.Tests --no-build
+      - run: dotnet run --project tests/Omny.Core.Aspire.Tests --no-build
+      - run: dotnet run --project tests/Omny.Core.Csv.Tests --no-build
+      - run: npm ci --prefix deploy
+      - run: npm run typecheck --prefix deploy
+      - run: npm test --prefix deploy
       - run: npm ci --prefix src/omny-typescript
       - run: npm test --prefix src/omny-typescript
       - run: npm run build --prefix src/omny-typescript
@@ -45,7 +51,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:18.3
+        image: postgres:19
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

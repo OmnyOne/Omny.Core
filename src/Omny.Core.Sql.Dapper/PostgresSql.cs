@@ -120,5 +120,7 @@ public sealed class PostgresSql(TenantDatabases databases) : ITransactionalSql
     {
         public string GetString(int ordinal) => reader.GetString(ordinal);
         public long GetInt64(int ordinal) => reader.GetInt64(ordinal);
+        public Guid GetGuid(int ordinal) => reader.GetGuid(ordinal);
+        public bool GetBoolean(int ordinal) => reader.GetBoolean(ordinal);
     }
 }

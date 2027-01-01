@@ -6,6 +6,13 @@ public interface ITenantRoleAssignments
     ValueTask<IReadOnlyList<string>?> FindRolesAsync(Tenant tenant, TenantSubject subject, CancellationToken cancellationToken);
 }
 
+/// <summary>Mutates persisted tenant role assignments. Product services must authorize callers before invoking it.</summary>
+public interface ITenantRoleManagement
+{
+    ValueTask AssignRoleAsync(Tenant tenant, TenantSubject subject, string role, CancellationToken cancellationToken);
+    ValueTask RemoveRoleAsync(Tenant tenant, TenantSubject subject, string role, CancellationToken cancellationToken);
+}
+
 public sealed record TenantRoleAssignment(string TenantId, TenantSubject Subject, IReadOnlyList<string> Roles);
 
 public sealed class TenantRoleAssignments(IEnumerable<TenantRoleAssignment> assignments) : ITenantRoleAssignments

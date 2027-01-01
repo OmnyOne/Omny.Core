@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -12,7 +13,7 @@ using Omny.Core.Web;
 
 namespace Omny.Core.AspNet;
 
-public sealed class BrowserOidcEndpoints(ITenantDirectory tenants, ITenantOidcProvider oidc,
+public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITenantOidcProvider oidc,
     BrowserSessions sessions, ApiTenantAuthentication authenticateBearer, IHttpClientFactory clients,
     bool allowLoopbackHttp = false)
 {
@@ -128,7 +129,8 @@ public sealed class BrowserOidcEndpoints(ITenantDirectory tenants, ITenantOidcPr
         var verifier = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var returnUrl = SafeReturnUrl(context.Request.Query["returnUrl"].ToString());
         var transaction = new OidcTransaction(state, verifier, returnUrl);
-        context.Response.Cookies.Append(StateCookieName, Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(transaction)),
+        context.Response.Cookies.Append(StateCookieName, Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(
+            transaction, BrowserOidcJson.Default.OidcTransaction)),
             new CookieOptions
             {
                 HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Path = "/",
@@ -269,7 +271,10 @@ public sealed class BrowserOidcEndpoints(ITenantDirectory tenants, ITenantOidcPr
             return null;
         var manager = metadata.GetOrAdd(configuration.Issuer, issuer => new ConfigurationManager<OpenIdConnectConfiguration>(
             issuer.AbsoluteUri.TrimEnd('/') + "/.well-known/openid-configuration",
-            new OpenIdConnectConfigurationRetriever(), new HttpDocumentRetriever { RequireHttps = issuer.Scheme == Uri.UriSchemeHttps }));
+            new OpenIdConnectConfigurationRetriever(), new HttpDocumentRetriever(http)
+            {
+                RequireHttps = issuer.Scheme == Uri.UriSchemeHttps
+            }));
         try
         {
             var document = await manager.GetConfigurationAsync(cancellationToken);
@@ -324,7 +329,7 @@ public sealed class BrowserOidcEndpoints(ITenantDirectory tenants, ITenantOidcPr
         transaction = new OidcTransaction("", "", "/");
         try
         {
-            transaction = JsonSerializer.Deserialize<OidcTransaction>(Base64UrlDecode(encoded)) ?? transaction;
+            transaction = JsonSerializer.Deserialize(Base64UrlDecode(encoded), BrowserOidcJson.Default.OidcTransaction) ?? transaction;
             return transaction.State.Length > 0 && transaction.Verifier.Length > 0;
         }
         catch (Exception exception) when (exception is FormatException or JsonException)
@@ -353,5 +358,8 @@ public sealed class BrowserOidcEndpoints(ITenantDirectory tenants, ITenantOidcPr
     };
 
     private sealed record OidcTransaction(string State, string Verifier, string ReturnUrl);
+    [JsonSerializable(typeof(OidcTransaction))]
+    private sealed partial class BrowserOidcJson : JsonSerializerContext;
+
     internal sealed record OidcTokenResponse(string? AccessToken, string? RefreshToken);
 }

@@ -2,10 +2,12 @@ using Omny.Core.Events.Sql;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
+using Amazon.Lambda.Core;
 using Amazon.Runtime;
 using Amazon.SQS;
 using Amazon.SQS.Model;
 using Omny.Core.Events;
+using Omny.Core.Events.Lambda;
 using Omny.Core.Events.Postgres;
 using Omny.Core.Events.Sqs;
 using Omny.Core.Sql;
@@ -16,6 +18,7 @@ using Omny.Sample.Api;
 var database = Environment.GetEnvironmentVariable("OMNY_DATABASE")
     ?? throw new InvalidOperationException("Set OMNY_DATABASE to a migrated test database.");
 var sql = new PostgresSql(new TenantDatabases(database));
+var tenantConfiguration = new PostgresTenantConfiguration(sql);
 var events = new PostgresEvents(sql);
 var statements = new VisitStatements();
 var tenant = new Tenant(Guid.NewGuid().ToString("N"));
@@ -44,6 +47,53 @@ catch (ExpectedFailure)
     Check(await CountAsync("SELECT count(*) FROM omny_outbox WHERE id = @id") == 0, "The event survived a rollback.");
 }
 Console.WriteLine("PASS atomic rollback");
+
+var typedTable = "omny_sql_reader_test_" + Guid.NewGuid().ToString("N");
+await sql.ExecuteAsync(tenant, new SqlStatement($"""
+    CREATE TABLE {typedTable} (
+        tenant_id text NOT NULL,
+        record_id uuid NOT NULL,
+        enabled boolean NOT NULL,
+        PRIMARY KEY (tenant_id, record_id)
+    )
+    """), default);
+try
+{
+    var typedId = Guid.NewGuid();
+    await sql.ExecuteAsync(tenant, new SqlStatement($"""
+        INSERT INTO {typedTable} (tenant_id, record_id, enabled) VALUES (@tenant_id, @record_id, @enabled)
+        """, new("tenant_id", tenant.Id), new("record_id", typedId), new("enabled", true)), default);
+    var typedRows = await sql.QueryAsync(tenant, new SqlStatement($"""
+        SELECT record_id, enabled FROM {typedTable} WHERE tenant_id = @tenant_id AND record_id = @record_id
+        """, new("tenant_id", tenant.Id), new("record_id", typedId)),
+        row => (row.GetGuid(0), row.GetBoolean(1)), default);
+    Check(typedRows.SequenceEqual([(typedId, true)]), "Typed UUID/boolean SQL round-trip changed values.");
+
+    var rolledBackId = Guid.NewGuid();
+    try
+    {
+        await sql.InTransactionAsync(tenant, async (session, token) =>
+        {
+            await session.ExecuteAsync(tenant, new SqlStatement($"""
+                INSERT INTO {typedTable} (tenant_id, record_id, enabled) VALUES (@tenant_id, @record_id, @enabled)
+                """, new("tenant_id", tenant.Id), new("record_id", rolledBackId), new("enabled", false)), token);
+            throw new ExpectedFailure();
+        });
+        throw new InvalidOperationException("Expected the typed SQL transaction to fail.");
+    }
+    catch (ExpectedFailure)
+    {
+        var rolledBackRows = await sql.QueryAsync(tenant, new SqlStatement($"""
+            SELECT record_id FROM {typedTable} WHERE tenant_id = @tenant_id AND record_id = @record_id
+            """, new("tenant_id", tenant.Id), new("record_id", rolledBackId)), row => row.GetGuid(0), default);
+        Check(rolledBackRows.Count == 0, "Typed row write survived transaction rollback.");
+    }
+    Console.WriteLine("PASS typed UUID/boolean SQL mapping and rollback");
+}
+finally
+{
+    await sql.ExecuteAsync(tenant, new SqlStatement($"DROP TABLE {typedTable}"), default);
+}
 
 await events.CommitAsync(tenant, envelope, async (session, token) =>
 {
@@ -83,6 +133,17 @@ Console.WriteLine("PASS bounded expired session cleanup");
 Check((await events.FindPendingSourcesAsync(tenant, [])).Count == 0, "Empty source selection should return no events.");
 Check((await events.FindPendingSourcesAsync(tenant, ["quoted' source"])).Count == 0,
     "Source selection should treat values as parameters.");
+
+var roleSubject = new TenantSubject("https://issuer.example.test", "role-management-test");
+await tenantConfiguration.AssignRoleAsync(tenant, roleSubject, "staff", default);
+await tenantConfiguration.AssignRoleAsync(tenant, roleSubject, "staff", default);
+var assignedRoles = await tenantConfiguration.FindRolesAsync(tenant, roleSubject, default);
+Check(assignedRoles is { Count: 1 } && assignedRoles.Contains("staff"),
+    "Role assignment was not persisted exactly once.");
+await tenantConfiguration.RemoveRoleAsync(tenant, roleSubject, "staff", default);
+var removedRoles = await tenantConfiguration.FindRolesAsync(tenant, roleSubject, default);
+Check(removedRoles is { Count: 0 }, "Role removal did not remove the persisted grant.");
+Console.WriteLine("PASS tenant role assignment mutation and idempotency");
 
 var invocation = Guid.NewGuid().ToString("D");
 var otherInvocation = Guid.NewGuid().ToString("D");
@@ -134,6 +195,46 @@ Check(parsed.ToHashSet().SetEquals([invocation, runtimeTimeout, runtimeError]), 
 Check((await LambdaOutboxRecovery.ReadSourceIdsAsync(Compress("""{"messageType":"CONTROL_MESSAGE"}"""u8.ToArray()), default)).Count == 0,
     "A CloudWatch delivery probe triggered recovery.");
 Console.WriteLine("PASS CloudWatch failure signals, deduplication, and subscription probe handling");
+
+var lambdaVisit = visit with { Id = Guid.NewGuid().ToString("N") };
+await sql.ExecuteAsync(tenant, statements.Insert(lambdaVisit), default);
+var lambdaEvent = VisitEvents.CreateEnvelope(lambdaVisit, source);
+var lambdaFollowUp = envelope with { Id = Guid.NewGuid() };
+var lambdaTransport = new CollectingTransport();
+var lambdaContext = new TestLambdaContext();
+var consumer = new LambdaEvents(events, lambdaTransport, [tenant],
+    session => OutboxFollowUps.Register(VisitEvents.Register(session, statements), session, lambdaFollowUp), "lambda-test");
+var batch = await consumer.HandleAsync(new([new("good", DurableEvents.Serialize(lambdaEvent)), new("bad", "not json")]), lambdaContext);
+Check(batch.BatchItemFailures.Select(failure => failure.ItemIdentifier).SequenceEqual(["bad"]),
+    "The event batch did not report only its failed message for redelivery.");
+Check(lambdaTransport.Sent.SequenceEqual([lambdaFollowUp.Id]), "The event batch did not send its committed follow-up.");
+Check(lambdaContext.Lines.Any(line => line.Contains(LambdaOutboxRecovery.Message(lambdaContext.AwsRequestId, "handler_failed"))),
+    "A failed event did not raise the recovery signal.");
+batch = await consumer.HandleAsync(new([new("again", DurableEvents.Serialize(lambdaEvent))]), lambdaContext);
+Check(batch.BatchItemFailures.Length == 0 && lambdaTransport.Sent.Count == 1, "A redelivered event was handled twice.");
+
+var strandedSource = Guid.NewGuid().ToString("D");
+var stranded = envelope with { Id = Guid.NewGuid(), SourceId = strandedSource };
+await events.CommitAsync(tenant, stranded, (_, _) => ValueTask.CompletedTask);
+var recovery = new LambdaEvents(events, lambdaTransport, [tenant],
+    session => VisitEvents.Register(session, statements), LambdaEvents.RecoveryConsumer);
+await recovery.HandleAsync(new(Logs: new(Compress(JsonSerializer.SerializeToUtf8Bytes(new
+{
+    messageType = "DATA_MESSAGE",
+    logEvents = new[] { new { message = LambdaOutboxRecovery.Message(strandedSource, "send_failed") } }
+})))), lambdaContext);
+Check(lambdaTransport.Sent.Contains(stranded.Id), "Log-driven recovery did not send the stranded event.");
+await recovery.HandleAsync(new(Recover: true), lambdaContext);
+var sweepLines = lambdaContext.Lines.Count;
+await recovery.HandleAsync(new(Recover: true), lambdaContext);
+Check(lambdaContext.Lines.Count == sweepLines, "A sweep that found nothing raised an alert.");
+var missed = Enumerable.Range(0, 23).Select(_ => envelope with { Id = Guid.NewGuid(), SourceId = Guid.NewGuid().ToString("D") }).ToArray();
+foreach (var item in missed)
+    await events.CommitAsync(tenant, item, (_, _) => ValueTask.CompletedTask);
+await recovery.HandleAsync(new(Recover: true), lambdaContext);
+Check(missed.All(item => lambdaTransport.Sent.Contains(item.Id)), "The sweep did not send every pending event.");
+Check(lambdaContext.Lines.Last().Contains($"{LambdaEvents.SweepRecoveredSignal} count=23"), "The sweep did not report what it recovered.");
+Console.WriteLine("PASS Lambda event batches, partial failures, follow-ups, and outbox recovery");
 
 if (Environment.GetEnvironmentVariable("OMNY_TEST_SQS_ENDPOINT") is { } endpoint)
 {
@@ -216,4 +317,34 @@ internal sealed class RecordingTransport : IEventTransport
         Delivered = envelope.Id;
         return ValueTask.CompletedTask;
     }
+}
+
+internal sealed class CollectingTransport : IEventTransport
+{
+    public List<Guid> Sent { get; } = [];
+
+    public ValueTask SendAsync(EventEnvelope envelope, CancellationToken cancellationToken)
+    {
+        Sent.Add(envelope.Id);
+        return ValueTask.CompletedTask;
+    }
+}
+
+internal sealed class TestLambdaContext : ILambdaContext, ILambdaLogger
+{
+    public List<string> Lines { get; } = [];
+    public string AwsRequestId { get; } = Guid.NewGuid().ToString("D");
+    public IClientContext ClientContext => null!;
+    public string FunctionName => "test";
+    public string FunctionVersion => "1";
+    public ICognitoIdentity Identity => null!;
+    public string InvokedFunctionArn => "";
+    public ILambdaLogger Logger => this;
+    public string LogGroupName => "";
+    public string LogStreamName => "";
+    public int MemoryLimitInMB => 256;
+    public TimeSpan RemainingTime => TimeSpan.FromSeconds(30);
+    public void Log(string message) => Lines.Add(message);
+    public void LogLine(string message) => Lines.Add(message);
+    public void Log(string level, string message) => Lines.Add(message);
 }

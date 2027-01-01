@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createNeonProvider, type NeonDatabaseInputs } from "../neon.ts";
+import * as pulumi from "@pulumi/pulumi";
+import { createNeonProvider, NeonDatabase, npgsqlConnectionString, type NeonDatabaseInputs } from "../neon.ts";
 
 const inputs: NeonDatabaseInputs = {
     apiKey: "test-neon-key",
@@ -10,6 +11,7 @@ const inputs: NeonDatabaseInputs = {
     branchName: "omny-ci",
     databaseName: "neondb",
     roleName: "neondb_owner",
+    pgVersion: 19,
     pooled: true,
     minCu: 0.25,
     maxCu: 2,
@@ -115,4 +117,26 @@ test("Neon resource rolls back a project when branch provisioning fails", async 
 
     await assert.rejects(provider.create(inputs), /ended with status failed/);
     assert.equal(calls.at(-1), "DELETE /api/v2/projects/project_test");
+});
+
+test("the Neon URI becomes settings that Npgsql accepts", () => {
+    assert.equal(npgsqlConnectionString("postgresql://owner:npg_abc123@ep-one-pooler.example.test/neondb?sslmode=require&channel_binding=require"),
+        "Host=ep-one-pooler.example.test;Database=neondb;Username=owner;Password=npg_abc123;SSL Mode=VerifyFull");
+    assert.equal(npgsqlConnectionString("postgresql://owner:a%3Bb%22c@db.example.test:6432/app"),
+        'Host=db.example.test;Port=6432;Database=app;Username=owner;Password="a;b""c";SSL Mode=VerifyFull');
+});
+
+test("a stack can read the outputs of the Neon resource", () => {
+    pulumi.runtime.setMocks({ newResource: args => ({ id: "one/two", state: args.inputs }), call: () => ({}) });
+    const database = new NeonDatabase("database", inputs);
+    for (const output of [database.projectId, database.defaultBranchId, database.branchId, database.connectionString])
+        assert.ok(pulumi.Output.isInstance(output));
+});
+
+test("deploying again with the same settings keeps the database", async () => {
+    const provider = createNeonProvider();
+    const provisioned = { ...inputs, parentBranchId: "br_main", projectId: "project_test", defaultBranchId: "br_main",
+        branchId: "br_ci", connectionString: "postgresql://db", createdProject: true, createdBranch: true };
+    assert.deepEqual(await provider.diff!("project_test/br_ci", provisioned, inputs), { changes: false });
+    assert.deepEqual((await provider.diff!("project_test/br_ci", provisioned, { ...inputs, pgVersion: 20 })).replaces, ["pgVersion"]);
 });

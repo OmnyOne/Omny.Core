@@ -9,6 +9,8 @@ public interface ISqlRow
 {
     string GetString(int ordinal);
     long GetInt64(int ordinal);
+    Guid GetGuid(int ordinal);
+    bool GetBoolean(int ordinal);
 }
 
 public interface ISql

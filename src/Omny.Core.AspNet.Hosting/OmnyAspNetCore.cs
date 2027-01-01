@@ -1,7 +1,12 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Amazon.Lambda.AspNetCoreServer.Hosting;
+using Amazon.Lambda.Serialization.SystemTextJson;
 using Amazon.SQS;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -9,7 +14,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Omny.Core.Email;
+using Omny.Core.Email.Ses;
 using Omny.Core.Events;
+using Omny.Core.Events.Lambda;
 using Omny.Core.Events.Postgres;
 using Omny.Core.Events.Sql;
 using Omny.Core.Events.Sqs;
@@ -31,9 +39,38 @@ public static class OmnyAspNetCore
         var services = builder.Services;
         var config = builder.Configuration;
         var aws = !string.IsNullOrEmpty(config["AWS_LAMBDA_FUNCTION_NAME"]);
-        var allowLoopback = builder.Environment.IsDevelopment();
+        if (aws)
+            services.AddAWSLambdaHosting<OmnyLambdaHttpApiJsonSerializerContext>(LambdaEventSource.HttpApi,
+                new SourceGeneratorLambdaJsonSerializer<OmnyLambdaHttpApiJsonSerializerContext>(), _ => { });
+        var allowLoopback = builder.Environment.IsDevelopment()
+            || bool.TryParse(config["OMNY_OIDC_ALLOW_LOOPBACK_HTTP"], out var configuredLoopback) && configuredLoopback;
+        var allowLoopbackTls = bool.TryParse(config["OMNY_OIDC_ALLOW_LOOPBACK_TLS"], out var configuredLoopbackTls)
+            && configuredLoopbackTls;
         services.AddSingleton(options);
-        services.AddHttpClient("omny-oidc");
+        var oidcConnectHost = config["OMNY_OIDC_CONNECT_HOST"];
+        services.AddHttpClient("omny-oidc").ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            var handler = new SocketsHttpHandler();
+            if (allowLoopbackTls)
+                handler.SslOptions.RemoteCertificateValidationCallback = (sender, certificate, _, _) =>
+                    certificate is not null && sender is SslStream stream && IsLoopbackHost(stream.TargetHostName);
+            if (!string.IsNullOrWhiteSpace(oidcConnectHost))
+                handler.ConnectCallback = async (context, cancellationToken) =>
+                {
+                    var client = new TcpClient();
+                    try
+                    {
+                        await client.ConnectAsync(oidcConnectHost, context.DnsEndPoint.Port, cancellationToken);
+                        return client.GetStream();
+                    }
+                    catch
+                    {
+                        client.Dispose();
+                        throw;
+                    }
+                };
+            return handler;
+        });
         services.TryAddSingleton(_ => JsonSerializer.Deserialize(config["OMNY_TENANTS_JSON"] ?? "{}",
             OmnyHostJson.Default.DictionaryStringOmnyTenantSettings)
             ?? throw new InvalidOperationException("OMNY_TENANTS_JSON must be an object keyed by domain."));
@@ -79,7 +116,8 @@ public static class OmnyAspNetCore
         services.TryAddSingleton(provider => new BrowserOidcEndpoints(tenants: provider.GetRequiredService<ITenantDirectory>(),
             oidc: provider.GetRequiredService<ITenantOidcProvider>(), sessions: provider.GetRequiredService<BrowserSessions>(),
             authenticateBearer: provider.GetRequiredService<ITenantDirectory>().AuthenticateTenantIdentity(
-                provider.GetRequiredService<ITenantOidcProvider>(), allowLoopback),
+                provider.GetRequiredService<ITenantOidcProvider>(), allowLoopback,
+                provider.GetRequiredService<IHttpClientFactory>().CreateClient("omny-oidc")),
             clients: provider.GetRequiredService<IHttpClientFactory>(), allowLoopbackHttp: allowLoopback));
         services.TryAddSingleton(provider =>
         {
@@ -89,6 +127,9 @@ public static class OmnyAspNetCore
                 tenants.AuthenticateTenantIdentity(oidc, allowLoopback),
                 provider.GetRequiredService<BrowserOidcEndpoints>(), allowLoopback);
         });
+        services.TryAddSingleton<IEmailSender>(_ => config[SesEmailSender.FromVariable] is { Length: > 0 } from
+            ? SesEmailSender.Create(from, config[SesEmailSender.RegionVariable])
+            : aws ? new UnconfiguredEmailSender() : new CapturedEmailSender());
         services.TryAddSingleton<PostgresEvents>();
         services.TryAddSingleton<OmnyEventHandlers>(_ => (_, _) =>
             throw new InvalidOperationException("Register OmnyEventHandlers to consume local events."));
@@ -111,7 +152,7 @@ public static class OmnyAspNetCore
         if (!aws)
             services.AddHostedService(provider => new LocalOutboxPump(provider.GetRequiredService<PostgresEvents>(),
                 provider.GetRequiredService<IEventTransport>(),
-                [new Tenant(""), .. config.GetSection("Omny:TenantDatabases").GetChildren().Select(item => new Tenant(item.Key))],
+                OutboxDatabases(config, services: provider),
                 provider.GetService<LocalSqsOutboxQueue>(), provider.GetRequiredService<ILogger<LocalOutboxPump>>()));
         return builder;
     }
@@ -128,6 +169,17 @@ public static class OmnyAspNetCore
         if (options.EnableOpenApi ?? app.Environment.IsDevelopment())
             app.MapOpenApi("/api/openapi/{documentName}.json");
         app.UseOmnyRequestIdentity(aws);
+        if (aws)
+            // The Lambda adapter sends a null content type for empty responses, which function URLs may not accept.
+            app.Use((context, next) =>
+            {
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.ContentType ??= "text/plain; charset=utf-8";
+                    return Task.CompletedTask;
+                });
+                return next(context);
+            });
         if (config["OMNY_ORIGIN_SECRET"] is { Length: > 0 } originSecret)
         {
             var expected = Encoding.UTF8.GetBytes(originSecret);
@@ -218,6 +270,45 @@ public static class OmnyAspNetCore
         }));
         return app.MapOmnyApis(authenticateTenant: sessions.AuthenticateAsync);
     }
+
+    /// <summary>
+    /// Runs the web host. In a Lambda configured with OMNY_EVENT_CONSUMER the same binary consumes
+    /// durable events, or recovers the outbox, instead of serving HTTP.
+    /// </summary>
+    public static async Task RunOmnyAsync(this WebApplication app, CancellationToken cancellationToken = default)
+    {
+        if (LambdaEvents.ConfiguredConsumer is not { } consumer
+            || string.IsNullOrEmpty(app.Configuration["AWS_LAMBDA_FUNCTION_NAME"]))
+        {
+            await app.RunAsync(cancellationToken);
+            return;
+        }
+
+        var services = app.Services;
+        // The web host starts tracing when it runs, so an event host has to resolve it.
+        _ = services.GetService<OpenTelemetry.Trace.TracerProvider>();
+        var handlers = services.GetRequiredService<OmnyEventHandlers>();
+        await new LambdaEvents(services.GetRequiredService<PostgresEvents>(), services.GetRequiredService<IEventTransport>(),
+            OutboxDatabases(app.Configuration, services), session => handlers(services, session), consumer)
+            .RunAsync(cancellationToken);
+    }
+
+    // Several tenants can share an override database, so recovery visits each distinct database once.
+    private static Tenant[] OutboxDatabases(Microsoft.Extensions.Configuration.IConfiguration config, IServiceProvider services)
+    {
+        var primary = services.GetRequiredService<TenantDatabases>().Primary;
+        var overrides = JsonSerializer.Deserialize(config["OMNY_TENANT_DATABASES_JSON"] ?? "{}",
+            OmnyHostJson.Default.DictionaryStringString) ?? new();
+        foreach (var item in config.GetSection("Omny:TenantDatabases").GetChildren())
+            if (item.Value is { Length: > 0 } value)
+                overrides.TryAdd(item.Key, value);
+        return [new Tenant(""), .. overrides.Where(entry => !string.Equals(entry.Value, primary, StringComparison.Ordinal))
+            .DistinctBy(entry => entry.Value, StringComparer.Ordinal).Select(entry => new Tenant(entry.Key))];
+    }
+
+    private static bool IsLoopbackHost(string host) =>
+        string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+        || IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
 }
 
 public sealed record OmnyConfigurationDatabase(ISql Sql);

@@ -22,6 +22,7 @@ public sealed class PostgresOptions
     public TestDbNameApproach TestDbNameApproach { get; set; }
     public string? MigrationProject { get; set; }
     public string? ScriptsDirectory { get; set; }
+    public string[]? AdditionalScriptsDirectories { get; set; }
 }
 
 [AspireDto]
@@ -54,12 +55,13 @@ public static class OmnyAppExtensions
 
 public sealed class OmnyApp(IDistributedApplicationBuilder builder)
 {
-    private const string AwsRegion = "us-east-1";
     private readonly List<Application> applications = [];
     private PostgresOptions? postgres;
     private CacheOptions? cache;
     private bool emulateAws;
+    private string awsRegion = "us-east-1";
     private AwsBootstrapDefinition? localAwsBootstrap;
+    private bool localAwsUseHttpEndpoints;
     private TelemetryOptions telemetry = new();
     private IResourceBuilder<IResourceWithConnectionString>? externalUri;
     private IResourceBuilder<IResourceWithConnectionString>? platformExternalUri;
@@ -124,10 +126,14 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         return this;
     }
 
-    public OmnyApp WithLocalAwsServices(AwsBootstrapDefinition? bootstrap = null)
+    public OmnyApp WithLocalAwsServices(AwsBootstrapDefinition? bootstrap = null, string region = "us-east-1",
+        bool useHttpEndpoints = false)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(region);
         emulateAws = true;
+        awsRegion = region;
         localAwsBootstrap = bootstrap;
+        localAwsUseHttpEndpoints = useHttpEndpoints;
         return this;
     }
 
@@ -198,7 +204,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         IResourceBuilder<PostgresServerResource>? server = null;
         if (external is null)
         {
-            server = builder.AddPostgres("postgres").WithImageTag("18.3");
+            server = builder.AddPostgres("postgres").WithImageTag("19");
             database = server.AddDatabase("omny-db", name);
             if (platformName is not null)
                 platformDatabase = server.AddDatabase("omny-platform-db", platformName);
@@ -242,7 +248,9 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
                 throw new InvalidOperationException("DomainMigrationFiles is required when PlatformDbName is configured.");
             migration = builder.AddDotnetProject("db-init", ProjectPath(project), options => options.ExcludeLaunchProfile = true)
                 .WithEnvironment("OMNY_DB_NAME", name)
-                .WithEnvironment("OMNY_DB_SCRIPTS", ProjectPath(scripts))
+                .WithEnvironment("OMNY_DB_SCRIPTS", string.Join(Path.PathSeparator,
+                    new[] { scripts }.Concat(postgres.AdditionalScriptsDirectories ?? [])
+                        .Select(ProjectPath)))
                 .WithEnvironment("OMNY_DATABASE", database);
             if (platformDatabase is not null)
                 migration.WithEnvironment("OMNY_DB_MIGRATIONS", string.Join(',', postgres.DomainMigrationFiles!));
@@ -260,7 +268,9 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             platformMigration = builder.AddDotnetProject("platform-db-init", ProjectPath(platformProject),
                     options => options.ExcludeLaunchProfile = true)
                 .WithEnvironment("OMNY_DB_NAME", platformName!)
-                .WithEnvironment("OMNY_DB_SCRIPTS", ProjectPath(platformScripts))
+                .WithEnvironment("OMNY_DB_SCRIPTS", string.Join(Path.PathSeparator,
+                    new[] { platformScripts }.Concat(postgres.AdditionalScriptsDirectories ?? [])
+                        .Select(ProjectPath)))
                 .WithEnvironment("OMNY_DB_MIGRATIONS", string.Join(',', postgres.PlatformMigrationFiles))
                 .WithEnvironment("OMNY_DATABASE", platformDatabase);
             if (server is not null)
@@ -305,15 +315,18 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         }
 
         var usesDynamo = enabled.Contains(CacheType.DynamoDB);
-        if (builder.ExecutionContext.IsRunMode && (emulateAws || usesDynamo))
+        if (emulateAws || (builder.ExecutionContext.IsRunMode && usesDynamo))
         {
-#pragma warning disable ASPIRECERTIFICATES001
-            var emulator = builder.AddFlociAws("aws-local", port: 4566, defaultRegion: AwsRegion).WithImageTag("2.7.0")
-                .WithHttpsDeveloperCertificate()
+            var emulator = builder.AddFlociAws("aws-local", port: 4566, defaultRegion: awsRegion).WithImageTag("2.7.0")
+                .WithDockerSocket()
                 .WithHostPort(4566);
-#pragma warning restore ASPIRECERTIFICATES001
-            emulator.WithEnvironment("FLOCI_BASE_URL", "https://localhost:4566")
-                .WithEnvironment("FLOCI_HOSTNAME", "localhost");
+            var endpointScheme = localAwsUseHttpEndpoints ? "http" : "https";
+            emulator.WithEnvironment("FLOCI_BASE_URL", $"{endpointScheme}://localhost:4566")
+                .WithEnvironment("FLOCI_HOSTNAME", "localhost")
+                .WithEnvironment("FLOCI_SERVICES_LAMBDA_HONOUR_ARCHITECTURES", "true")
+                .WithEnvironment("FLOCI_SERVICES_RDS_ENDPOINTS_IN_VPC", "true");
+            if (localAwsUseHttpEndpoints)
+                emulator.WithEnvironment("FLOCI_TLS_ENABLED", "false");
             var completionDependency = AddAwsBootstrap(emulator);
             gateway.WaitFor(emulator);
             foreach (var app in serverApps)
@@ -333,20 +346,21 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
         if (localAwsBootstrap is not { } definition)
             return null;
         var executable = builder.AddExecutable(definition.Name, definition.Command, definition.WorkingDirectory,
-                definition.Arguments)
-            .WithCertificateTrustConfiguration(context =>
+            definition.Arguments);
+        if (!localAwsUseHttpEndpoints)
+            executable.WithCertificateTrustConfiguration(context =>
             {
                 context.EnvironmentVariables["NODE_EXTRA_CA_CERTS"] = context.CertificateBundlePath;
                 return Task.CompletedTask;
-            })
-            .WithReference(emulator)
+            });
+        executable.WithReference(emulator)
             .WithEnvironment("AWS_REGION", definition.Region);
         foreach (var (name, value) in definition.Environment)
             executable.WithEnvironment(name, value);
         foreach (var (name, resourceName) in definition.EnvironmentReferences)
             executable.WithEnvironment(name, ReferenceExpression.Create($"{GetApplicationEndpoint(resourceName)}"));
         if (definition.EndpointEnvironmentVariable is { Length: > 0 } endpointVariable)
-            executable.WithEnvironment(endpointVariable, ReferenceExpression.Create($"{emulator.Resource.PrimaryEndpoint}"));
+            executable.WithEnvironment(endpointVariable, ReferenceExpression.Create($"{(localAwsUseHttpEndpoints ? "http" : "https")}://localhost:4566"));
         return executable.WaitFor(emulator);
     }
 
@@ -383,7 +397,7 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
             throw new ArgumentException("Use literal routes, prefix routes ending in /*, or /**.", nameof(patterns));
         applications.Add(new(name, normalized, options.IsFrontend, options.UsesPlatformDatabase, health, endpoint, gateway => gateway.WaitFor(resource), connect, waitForMigration,
             (key, value) => resource.WithEnvironment(key, value),
-            emulator => resource.WithReference(emulator).WithEnvironment("AWS_REGION", AwsRegion)
+            emulator => resource.WithReference(emulator).WithEnvironment("AWS_REGION", awsRegion)
                 .WaitFor(emulator),
             prerequisite => resource.WaitForCompletion(prerequisite),
             sampling => resource.WithEnvironment("OMNY_TRACE_SAMPLING_RATE", sampling)

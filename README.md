@@ -6,6 +6,10 @@ ASP.NET Core API and event hosts should be minimal and use convention-over-confi
 
 The visit-book sample has a Blazor WebAssembly frontend and a separate ASP.NET Core API host. The SharpFlare Worker uses the same API library through Cloudflare bindings with D1. These demonstrate selected adapters; the SQLite single-process profile and GCP/Azure deployment profiles are future work.
 
+## Core contribution contract
+
+Omny.Core changes must remain reusable platform capabilities. When a downstream application motivates a change, name and describe the source, tests, samples, branches, commits, and documentation after the generic contract or integration primitive—not after the requesting application. Keep product-specific rules, data, UI, and assertions in that product. Core tests should use neutral fixtures that prove the portable behavior, and samples should demonstrate the framework API without embedding a consumer's identity or terminology.
+
 ## Run the sample
 
 Use a current .NET 10 SDK or .NET 11, Aspire CLI 17.0.2 or the latest stable release, Node.js 24+, and Docker. Make sure the `aspire` on your PATH supports `start`, `wait`, and `stop`.
@@ -15,7 +19,7 @@ npm ci --prefix samples/TypeScript
 OMNY_GATEWAY_PORT=5080 aspire run --apphost samples/AppHost/Omny.Sample.AppHost.csproj
 ```
 
-Open `http://localhost:5080`. Aspire starts PostgreSQL and a local AWS service emulator, runs the SQL migrations, and routes the frontend and API through `stack-ready`. The sample sends outbox events through SQS. Floci currently provides the local Cognito, SQS, and DynamoDB endpoints. The dashboard lists each resource and its logs. See the [sample AppHost](samples/AppHost/Program.cs).
+Open `http://localhost:5080`. Aspire starts PostgreSQL and a local AWS service emulator, runs the SQL migrations, and routes the frontend and API through `stack-ready`. The sample sends outbox events through SQS. Floci currently provides the local Cognito, SQS, and DynamoDB endpoints. Local emulator endpoints default to HTTPS; AppHosts that need emulator calls from containers without the Aspire development CA can set `AwsEmulatorDefinition.UseHttpEndpoints` to use Floci's HTTP listener for this local-only integration (the option disables Floci TLS and skips HTTPS certificate wiring for its bootstrap process). The dashboard lists each resource and its logs. See the [sample AppHost](samples/AppHost/Program.cs).
 
 The AppHost supplies the application list, environment values, and enabled options to `AddOmnyApplication`. That exported C# integration creates the local resources, migrations, references, health checks, telemetry, and YARP gateway. The TypeScript AppHost imports the SDK generated from the same integration project and calls the same method; it does not create a second Postgres, local AWS-service, or YARP graph. See the [C# AppHost](samples/AppHost/Program.cs), [TypeScript AppHost](samples/TypeScriptAppHost/apphost.mts), and [shared composition API](src/Omny.Core.Aspire/PolyglotAppHost.cs).
 
@@ -33,6 +37,7 @@ OMNY_FRONTEND=react OMNY_GATEWAY_PORT=5080 aspire run --apphost samples/TypeScri
 ```sh
 dotnet build src/Omny.Core.slnx
 dotnet run --project tests/Omny.Core.Routing.Tests --no-build
+dotnet run --project tests/Omny.Core.Postgres.Tests
 npm ci --prefix samples/TypeScript
 cd tests/e2e
 npm ci
@@ -57,6 +62,14 @@ npx wrangler dev
 Use the printed localhost URL with `/api/status` and `/api/visits`. POST a plain-text name to record a visit. The checked-in D1 ID is a placeholder for local development. The [SharpFlare SDK](https://github.com/sebastienros/SharpFlare) builds the Wrangler bundle under `build/worker`. Check the upstream NetWasm license before distributing this target.
 
 ## Platform and deployment
+
+`AddOmnyApplication` can register a generic Aspire deployment pipeline when the AppHost supplies an application name and deployment options. The current pipeline accepts exactly one publishable static frontend and one or more C# backends, publishes the frontend to a private S3 bucket, builds the backends as Linux ARM64 Native AOT Lambda bootstrap artifacts, and fronts the UI and backend routes with one CloudFront distribution. Backend memory, timeout, globalization mode, environment values, database mode, identity mode, environment references, and Cognito domain prefix are customizable by the consuming AppHost. Managed PostgreSQL is the default when the AppHost declares PostgreSQL: Core creates a private RDS instance and restricts its ingress to the backend security group. AWS uses private subnets with one NAT gateway for outbound OIDC and telemetry; Floci uses its local RDS and Lambda networking. Core packages the declared SQL migrations with each backend, and the shared PostgreSQL migration runner applies them transactionally with advisory locking and checksums before the API begins serving. External database strings remain an explicit alternative; `DatabaseMode.None` disables database provisioning and migration wiring. AWS `IdentityMode.Managed` provisions app-scoped Cognito resources and injects the generic Core OIDC settings; `IdentityMode.External` accepts consumer-provided identity settings and is suitable for local emulators. A fresh managed-identity deployment uses a non-production callback until CloudFront returns its generated hostname, then the Aspire deploy wrapper records that hostname in encrypted local stack configuration and automatically applies the exact Cognito callback in a second update. Generated database and bootstrap-token credentials are Pulumi secrets in the consumer's local encrypted stack configuration, not manifests or source. Native AOT uses invariant globalization by default for the minimal Lambda runtime; consumers requiring culture-aware behavior must supply ICU with their runtime. AWS deployments configure the ADOT Lambda extension to read the packaged collector config and export to X-Ray. The CloudFront request function rewrites extensionless UI routes to the SPA entrypoint while preserving API errors. Local Floci deployment uses the same resource graph through explicit provider endpoints and runs Lambda with each function's declared architecture. Floci stores but does not execute CloudFront Functions, so the deploy-smoke harness applies the equivalent route/header transformation locally. The API origin-secret guard runs in both AWS and Floci; the deterministic local secret is for integration coverage only, not a security boundary.
+
+For the HTTP API Lambda hosting adapter, Native AOT consumers should register `SourceGeneratorLambdaJsonSerializer<OmnyLambdaHttpApiJsonSerializerContext>` as their assembly `LambdaSerializer`. Core supplies the reusable API Gateway v2 request/response context so the hosting adapter does not fall back to reflection.
+
+The named `omny-oidc` client is used for discovery, signing keys, token exchange, refresh, and revocation. It honors `OMNY_OIDC_CONNECT_HOST` when an issuer URL must retain its public/TLS hostname while TCP connects through a different reachable host (for example, across a container boundary). The request URI and TLS hostname remain unchanged. Loopback HTTP provider and callback URLs are allowed in Development; production-like hosts must explicitly set `OMNY_OIDC_ALLOW_LOOPBACK_HTTP=true` to opt in. For a local HTTPS issuer with an untrusted development certificate, `OMNY_OIDC_ALLOW_LOOPBACK_TLS=true` opts into accepting a certificate only when the requested issuer hostname is `localhost` or a loopback IP; it is disabled by default and is not for production issuers.
+
+Use `aspire do <application>-deployment-preview --apphost <path>` to preview, `aspire deploy --apphost <path>` to deploy, and `aspire do <application>-deployment-destroy-preview --apphost <path>` to review stack deletion. Destruction additionally requires `OMNY_DESTROY_CONFIRM` to exactly match the application name. Keep app identity, business routes and environment references in the consumer AppHost; Core owns only portable deployment mechanics. The local Floci provider refreshes Pulumi state before operations because its in-memory service state can be recreated with the AppHost.
 
 - [Architecture handoff: purpose, code structure, integrations, runtime contracts, roadmap, and open questions](docs/architecture-and-roadmap.md)
 - [Source integration and CI access](docs/integration.md)
