@@ -29,3 +29,12 @@ await ApiResponseWriter.WriteAsync(headContext.Response, response, CancellationT
 if (headBody.Length != 0 || headContext.Response.Headers.ContentDisposition != response.Headers["Content-Disposition"])
     throw new InvalidOperationException("HEAD responses must retain headers and omit the body.");
 Console.WriteLine("PASS API response headers, content type, body, cache policy, and HEAD handling");
+
+foreach (var (address, local) in new[]
+{
+    ("http://localhost:5080/auth/oidc/callback", true), ("http://127.0.0.1/", true), ("http://tenant-two.localhost:5080/", true),
+    ("http://localhost.example.test/", false), ("http://tenantlocalhost/", false)
+})
+    if (BrowserOidcEndpoints.IsLocalHost(new Uri(address)) != local)
+        throw new InvalidOperationException($"{address} must {(local ? "" : "not ")}count as a local host.");
+Console.WriteLine("PASS local tenant hosts are limited to loopback names");

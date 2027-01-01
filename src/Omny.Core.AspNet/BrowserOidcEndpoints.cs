@@ -259,7 +259,11 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
     }
 
     private bool ValidCallback(string? callback) => Uri.TryCreate(callback, UriKind.Absolute, out var uri)
-        && (uri.Scheme == Uri.UriSchemeHttps || allowLoopbackHttp && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback);
+        && (uri.Scheme == Uri.UriSchemeHttps || allowLoopbackHttp && uri.Scheme == Uri.UriSchemeHttp && IsLocalHost(uri));
+
+    /// <summary>Browsers resolve every name under <c>.localhost</c> to the loopback address, so each local tenant can have one.</summary>
+    internal static bool IsLocalHost(Uri uri) =>
+        uri.IsLoopback || uri.IdnHost.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
 
     private bool ValidProviderUrl(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && (uri.Scheme == Uri.UriSchemeHttps || allowLoopbackHttp && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback);

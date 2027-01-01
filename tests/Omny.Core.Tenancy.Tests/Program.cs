@@ -1,4 +1,6 @@
 using Omny.Core.Tenancy;
+using Omny.Core.Web;
+using HttpMethod = Omny.Core.Web.HttpMethod;
 
 var passed = 0;
 await Check("tenant rules prefer specificity and plugin values at equal scope", async () =>
@@ -59,6 +61,48 @@ await Check("configured stores are required to return valid tenant and domain pa
     await Throws<InvalidOperationException>(async () => await new TenantDirectory(profiles, badOwner).ResolveAsync("bad.test"));
 });
 
+await Check("route customizations layer by scope over the shared handler and keep its authorization", async () =>
+{
+    TenantRouteHandler Wrap(string name) => async (request, next, token) =>
+        new ApiResponse(200, $"{name}({(await next(request, token)).Body})");
+    var routes = new RouteTable();
+    var endpoints = new TenantCustomizedEndpoints(routes, new DomainTenants(new Dictionary<string, Tenant>
+    {
+        ["north.test"] = new("north") { Type = "venue", Subtype = "small" },
+        ["south.test"] = new("south") { Type = "venue", Subtype = "small" },
+        ["other.test"] = new("other")
+    }), [
+        new("/items", HttpMethod.Get, TenantScope.ForTenant("north"), Wrap("tenant")),
+        new("/items", HttpMethod.Get, TenantScope.ForSubtype("venue", "small"), Wrap("subtype")),
+        new("/closed", HttpMethod.Post, TenantScope.ForTenant("south"),
+            (_, _, _) => ValueTask.FromResult(new ApiResponse(403, "closed")))
+    ]);
+    endpoints.Map("/items", HttpMethod.Get, true, (_, _) => ValueTask.FromResult(new ApiResponse(200, "shared")));
+    endpoints.Map("/items", HttpMethod.Post, true, (_, _) => ValueTask.FromResult(new ApiResponse(200, "created")));
+    Throw<InvalidOperationException>(endpoints.Verify);
+    endpoints.Map("/closed", HttpMethod.Post, false, (_, _) => ValueTask.FromResult(new ApiResponse(200, "open")));
+    endpoints.Verify();
+
+    Equal("tenant(subtype(shared))", await routes.CallAsync(HttpMethod.Get, "/items", "north.test"));
+    Equal("subtype(shared)", await routes.CallAsync(HttpMethod.Get, "/items", "south.test"));
+    Equal("shared", await routes.CallAsync(HttpMethod.Get, "/items", "other.test"));
+    Equal("shared", await routes.CallAsync(HttpMethod.Get, "/items", "unknown.test"));
+    Equal("created", await routes.CallAsync(HttpMethod.Post, "/items", "north.test"));
+    Equal("closed", await routes.CallAsync(HttpMethod.Post, "/closed", "south.test"));
+    Equal(true, routes.Requires(HttpMethod.Get, "/items"));
+    Equal(false, routes.Requires(HttpMethod.Post, "/closed"));
+});
+
+await Check("one scope can customize a route only once", () =>
+{
+    TenantRouteHandler shared = (request, next, token) => next(request, token);
+    Throw<ArgumentException>(() => _ = new TenantCustomizedEndpoints(new RouteTable(), new DomainTenants([]), [
+        new("/items", HttpMethod.Get, TenantScope.Default, shared),
+        new("/items", HttpMethod.Get, TenantScope.Default, shared)
+    ]));
+    return Task.CompletedTask;
+});
+
 Console.WriteLine($"PASS {passed} tenancy contract checks");
 return;
 
@@ -80,6 +124,27 @@ static async Task Throws<TException>(Func<Task> action) where TException : Excep
     try { await action(); }
     catch (TException) { return; }
     throw new InvalidOperationException($"Expected {typeof(TException).Name}.");
+}
+
+static void Throw<TException>(Action action) where TException : Exception
+{
+    try { action(); }
+    catch (TException) { return; }
+    throw new InvalidOperationException($"Expected {typeof(TException).Name}.");
+}
+
+sealed class RouteTable : IHttpEndpoints
+{
+    private readonly Dictionary<(HttpMethod, string), (bool Authorize, ApiHandler Handler)> routes = [];
+
+    public void Map(string pattern, HttpMethod methods, bool requireAuthorization, ApiHandler handler) =>
+        routes.Add((methods, pattern), (requireAuthorization, handler));
+
+    public bool Requires(HttpMethod method, string pattern) => routes[(method, pattern)].Authorize;
+
+    public async Task<string> CallAsync(HttpMethod method, string pattern, string host) =>
+        (await routes[(method, pattern)].Handler(new ApiRequest(host, pattern, "", null, "",
+            new Dictionary<string, string>()), CancellationToken.None)).Body;
 }
 
 sealed class RuleStore(IReadOnlyList<TenantRule<string>> rules) : ITenantRuleStore<string>

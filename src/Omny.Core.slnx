@@ -8,6 +8,7 @@
   <Project Path="../samples/Api.Tests/Omny.Sample.Api.Tests.csproj" />
   <Project Path="../samples/EventHost/Omny.Sample.EventHost.csproj" />
     <Project Path="../tests/Omny.Core.Routing.Tests/Omny.Core.Routing.Tests.csproj" />
+  <Project Path="../tests/Omny.Core.AspNet.Tests/Omny.Core.AspNet.Tests.csproj" />
   <Project Path="../tests/Omny.Core.Tenancy.Tests/Omny.Core.Tenancy.Tests.csproj" />
   <Project Path="../tests/Omny.Core.Generators.Tests/Omny.Core.Generators.Tests.csproj" />
   <Project Path="../tests/Omny.Core.AspNet.Hosting.Tests/Omny.Core.AspNet.Hosting.Tests.csproj" />
