@@ -72,6 +72,9 @@ test("an updated React release reloads a controlled tab once", async ({ page }) 
         await expect(page.locator("#pwa-release")).toHaveText("two", { timeout: 15_000 });
         await expect.poll(() => page.evaluate(() => sessionStorage.getItem("pwa-update-loads"))).toBe("3");
     } finally {
-        await new Promise<void>((resolveClose, reject) => server.close(error => error ? reject(error) : resolveClose()));
+        // The browser can hold a spare connection open, and close() alone would wait for it.
+        const closed = new Promise<void>((resolveClose, reject) => server.close(error => error ? reject(error) : resolveClose()));
+        server.closeAllConnections();
+        await closed;
     }
 });

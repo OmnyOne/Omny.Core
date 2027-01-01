@@ -60,6 +60,9 @@ test("a new Blazor PWA release reloads an already controlled tab once", async ({
         await expect(page.locator("#release")).toHaveText("two", { timeout: 15_000 });
         await expect.poll(() => page.evaluate(() => sessionStorage.getItem("blazor-pwa-loads"))).toBe("3");
     } finally {
-        await new Promise<void>((resolveClose, reject) => server.close(error => error ? reject(error) : resolveClose()));
+        // The browser can hold a spare connection open, and close() alone would wait for it.
+        const closed = new Promise<void>((resolveClose, reject) => server.close(error => error ? reject(error) : resolveClose()));
+        server.closeAllConnections();
+        await closed;
     }
 });
