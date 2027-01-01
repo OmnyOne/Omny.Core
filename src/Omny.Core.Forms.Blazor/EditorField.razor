@@ -1,0 +1,71 @@
+<li class="@(Field.Locked ? "omny-locked" : null)" aria-label="@Name">
+    <header>
+        <strong>@Name</strong> <span class="omny-type">@FieldNames.For(Field.Type)</span>
+        @if (Field.Locked || Field.Pinned)
+        {
+            <span class="omny-badge">@(Field.Locked ? "Set by the application" : "Fixed position")</span>
+        }
+    </header>
+    @if (!Field.Locked)
+    {
+        <div class="omny-settings">
+            <label for="@($"{id}-label")">@(IsContent ? "Heading (optional)" : "Label")</label>
+            <input id="@($"{id}-label")" type="text" value="@Field.Label"
+                   @oninput="args => Update(field => field with { Label = Text(args) })" />
+            @if (IsContent)
+            {
+                <label for="@($"{id}-text")">Text to show</label>
+                <textarea id="@($"{id}-text")" rows="4" value="@Field.Text"
+                          @oninput="args => Update(field => field with { Text = Text(args) })"></textarea>
+            }
+            @if (Field.Type == FormFieldTypes.Select && Field.OptionsFrom is null)
+            {
+                <label for="@($"{id}-options")">Options, one per line</label>
+                <textarea id="@($"{id}-options")" rows="4" value="@string.Join('\n', (Field.Options ?? []).Select(option => option.Label))"
+                          @onchange="args => Update(field => field with { Options = FormEditorSession.ReadOptionLines(Text(args), field.Options) })"></textarea>
+            }
+            @if (!IsContent)
+            {
+                <label for="@($"{id}-help")">Help text (optional)</label>
+                <input id="@($"{id}-help")" type="text" value="@Field.Help"
+                       @oninput="args => Update(field => field with { Help = Text(args) is { Length: > 0 } help ? help : null })" />
+                <label class="omny-check"><input type="checkbox" checked="@Field.Required"
+                       @onchange="args => Update(field => field with { Required = args.Value is true })" />
+                    @(Field.Type == FormFieldTypes.Checkbox ? "Must be checked" : "Required")</label>
+                <ConditionEditor Id="@id" Earlier="Session.Fields.Take(Index)" Condition="Field.EnabledWhen"
+                                 Changed="condition => Update(field => field with { EnabledWhen = condition })" />
+            }
+        </div>
+    }
+    @if (Session.ErrorFor(Field) is { } message)
+    {
+        <p class="omny-error">@message</p>
+    }
+    <div class="omny-actions">
+        @if (Session.CanMove(Index, -1))
+        {
+            <button type="button" @onclick="() => Session.Move(Field.Id, -1)">Move up</button>
+        }
+        @if (Session.CanMove(Index, 1))
+        {
+            <button type="button" @onclick="() => Session.Move(Field.Id, 1)">Move down</button>
+        }
+        @if (FormRules.CanRemove(Field))
+        {
+            <button type="button" @onclick="() => Session.Remove(Field.Id)">Remove</button>
+        }
+    </div>
+</li>
+
+@code {
+    [Parameter, EditorRequired] public FormEditorSession Session { get; set; } = default!;
+    [Parameter, EditorRequired] public FormField Field { get; set; } = default!;
+    [Parameter, EditorRequired] public int Index { get; set; }
+
+    private readonly string id = "edit-" + Guid.NewGuid().ToString("N")[..8];
+    private bool IsContent => Field.Type == FormFieldTypes.Content;
+    private string Name => Field.Label == "" ? FieldNames.For(Field.Type) : Field.Label;
+
+    private void Update(Func<FormField, FormField> change) => Session.Update(Field.Id, change);
+    private static string Text(ChangeEventArgs args) => args.Value as string ?? "";
+}

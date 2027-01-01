@@ -1,0 +1,4318 @@
+{
+ "answers": [
+  {
+   "name": "complete answers pass",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "a",
+    "place": "north",
+    "time": "9",
+    "agree": true
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "group",
+    "place",
+    "time",
+    "notes",
+    "agree"
+   ],
+   "errors": []
+  },
+  {
+   "name": "nothing answered",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {},
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "group",
+    "notes",
+    "agree"
+   ],
+   "errors": [
+    [
+     "group",
+     "required",
+     "Group is required."
+    ],
+    [
+     "agree",
+     "required",
+     "Check \"I agree\" to continue."
+    ]
+   ]
+  },
+  {
+   "name": "answers to disabled fields are rejected and do not enable others",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "place": "north",
+    "time": "9",
+    "agree": true
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "group",
+    "notes",
+    "agree"
+   ],
+   "errors": [
+    [
+     "group",
+     "required",
+     "Group is required."
+    ],
+    [
+     "place",
+     "disabled",
+     "Place is not available yet."
+    ],
+    [
+     "time",
+     "disabled",
+     "Time is not available yet."
+    ]
+   ]
+  },
+  {
+   "name": "empty answers to disabled fields are ignored",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "",
+    "place": "",
+    "agree": true
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "group",
+    "notes",
+    "agree"
+   ],
+   "errors": [
+    [
+     "group",
+     "required",
+     "Group is required."
+    ]
+   ]
+  },
+  {
+   "name": "options must be current",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "z",
+    "place": "north",
+    "time": "10",
+    "agree": true
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "group",
+    "place",
+    "time",
+    "notes",
+    "agree"
+   ],
+   "errors": [
+    [
+     "group",
+     "option",
+     "Choose an available option for Group."
+    ],
+    [
+     "time",
+     "option",
+     "Choose an available option for Time."
+    ]
+   ]
+  },
+  {
+   "name": "an unsupplied option list accepts nothing",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "a",
+    "place": "north",
+    "time": "9",
+    "agree": true
+   },
+   "options": {},
+   "enabled": [
+    "group",
+    "place",
+    "time",
+    "notes",
+    "agree"
+   ],
+   "errors": [
+    [
+     "place",
+     "option",
+     "Choose an available option for Place."
+    ],
+    [
+     "time",
+     "option",
+     "Choose an available option for Time."
+    ]
+   ]
+  },
+  {
+   "name": "answers of the wrong type",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": true,
+    "place": "north",
+    "time": "9",
+    "agree": "yes",
+    "notes": 5
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "group",
+    "notes",
+    "agree"
+   ],
+   "errors": [
+    [
+     "group",
+     "type",
+     "Group has an unexpected value."
+    ],
+    [
+     "place",
+     "disabled",
+     "Place is not available yet."
+    ],
+    [
+     "time",
+     "disabled",
+     "Time is not available yet."
+    ],
+    [
+     "notes",
+     "type",
+     "Notes has an unexpected value."
+    ],
+    [
+     "agree",
+     "type",
+     "I agree has an unexpected value."
+    ]
+   ]
+  },
+  {
+   "name": "unknown fields and read-only text take no answers",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "a",
+    "place": "north",
+    "time": "9",
+    "agree": true,
+    "terms": "x",
+    "other": "y",
+    "Zed": "z",
+    "constructor": "c"
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "group",
+    "place",
+    "time",
+    "notes",
+    "agree"
+   ],
+   "errors": [
+    [
+     "Zed",
+     "unknownField",
+     "This form does not have that field."
+    ],
+    [
+     "constructor",
+     "unknownField",
+     "This form does not have that field."
+    ],
+    [
+     "other",
+     "unknownField",
+     "This form does not have that field."
+    ],
+    [
+     "terms",
+     "unknownField",
+     "This form does not have that field."
+    ]
+   ]
+  },
+  {
+   "name": "an inherited name is not an answer",
+   "fields": [
+    {
+     "id": "constructor",
+     "type": "shortText",
+     "label": "Constructor",
+     "required": true
+    }
+   ],
+   "answers": {},
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "constructor"
+   ],
+   "errors": [
+    [
+     "constructor",
+     "required",
+     "Constructor is required."
+    ]
+   ]
+  },
+  {
+   "name": "text limits count UTF-16 units",
+   "fields": [
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code",
+     "minLength": 3,
+     "maxLength": 4
+    }
+   ],
+   "answers": {
+    "code": "\ud83d\ude00\ud83d\ude00a"
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "code"
+   ],
+   "errors": [
+    [
+     "code",
+     "maxLength",
+     "Code must be 4 characters or fewer."
+    ]
+   ]
+  },
+  {
+   "name": "short text",
+   "fields": [
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code",
+     "minLength": 3,
+     "maxLength": 4
+    }
+   ],
+   "answers": {
+    "code": "ab"
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "code"
+   ],
+   "errors": [
+    [
+     "code",
+     "minLength",
+     "Code must be at least 3 characters."
+    ]
+   ]
+  },
+  {
+   "name": "optional blank text skips the minimum",
+   "fields": [
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code",
+     "minLength": 3
+    }
+   ],
+   "answers": {
+    "code": "  "
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "code"
+   ],
+   "errors": []
+  },
+  {
+   "name": "the default short limit",
+   "fields": [
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code"
+    }
+   ],
+   "answers": {
+    "code": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "code"
+   ],
+   "errors": [
+    [
+     "code",
+     "maxLength",
+     "Code must be 200 characters or fewer."
+    ]
+   ]
+  },
+  {
+   "name": "every JavaScript space is blank",
+   "fields": [
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code",
+     "required": true
+    }
+   ],
+   "answers": {
+    "code": " \t\u00a0\ufeff\u2028\u3000"
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "code"
+   ],
+   "errors": [
+    [
+     "code",
+     "required",
+     "Code is required."
+    ]
+   ]
+  },
+  {
+   "name": "a next-line control is not blank",
+   "fields": [
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code",
+     "required": true
+    }
+   ],
+   "answers": {
+    "code": "\u0085"
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "code"
+   ],
+   "errors": []
+  },
+  {
+   "name": "an untouched checkbox counts as unchecked",
+   "fields": [
+    {
+     "id": "extra",
+     "type": "checkbox",
+     "label": "Extra"
+    },
+    {
+     "id": "more",
+     "type": "shortText",
+     "label": "More",
+     "enabledWhen": {
+      "field": "extra",
+      "op": "equals",
+      "value": false
+     },
+     "required": true
+    }
+   ],
+   "answers": {},
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "extra",
+    "more"
+   ],
+   "errors": [
+    [
+     "more",
+     "required",
+     "More is required."
+    ]
+   ]
+  },
+  {
+   "name": "a checked checkbox is not unchecked",
+   "fields": [
+    {
+     "id": "extra",
+     "type": "checkbox",
+     "label": "Extra"
+    },
+    {
+     "id": "more",
+     "type": "shortText",
+     "label": "More",
+     "enabledWhen": {
+      "field": "extra",
+      "op": "equals",
+      "value": false
+     },
+     "required": true
+    }
+   ],
+   "answers": {
+    "extra": true
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "extra"
+   ],
+   "errors": []
+  },
+  {
+   "name": "nested conditions hold",
+   "fields": [
+    {
+     "id": "extra",
+     "type": "checkbox",
+     "label": "Extra"
+    },
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code"
+    },
+    {
+     "id": "more",
+     "type": "shortText",
+     "label": "More",
+     "enabledWhen": {
+      "all": [
+       {
+        "field": "extra",
+        "op": "answered"
+       },
+       {
+        "any": [
+         {
+          "field": "code",
+          "op": "equals",
+          "value": "x"
+         },
+         {
+          "field": "code",
+          "op": "notEquals",
+          "value": "y"
+         }
+        ]
+       }
+      ]
+     },
+     "required": true
+    }
+   ],
+   "answers": {
+    "extra": true,
+    "code": "x"
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "extra",
+    "code",
+    "more"
+   ],
+   "errors": [
+    [
+     "more",
+     "required",
+     "More is required."
+    ]
+   ]
+  },
+  {
+   "name": "nested conditions fail",
+   "fields": [
+    {
+     "id": "extra",
+     "type": "checkbox",
+     "label": "Extra"
+    },
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code"
+    },
+    {
+     "id": "more",
+     "type": "shortText",
+     "label": "More",
+     "enabledWhen": {
+      "all": [
+       {
+        "field": "extra",
+        "op": "answered"
+       },
+       {
+        "any": [
+         {
+          "field": "code",
+          "op": "equals",
+          "value": "x"
+         },
+         {
+          "field": "code",
+          "op": "notEquals",
+          "value": "y"
+         }
+        ]
+       }
+      ]
+     },
+     "required": true
+    }
+   ],
+   "answers": {
+    "extra": true,
+    "code": "y"
+   },
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "extra",
+    "code"
+   ],
+   "errors": []
+  },
+  {
+   "name": "notEquals needs an answer",
+   "fields": [
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code"
+    },
+    {
+     "id": "more",
+     "type": "shortText",
+     "label": "More",
+     "enabledWhen": {
+      "field": "code",
+      "op": "notEquals",
+      "value": "y"
+     },
+     "required": true
+    }
+   ],
+   "answers": {},
+   "options": {
+    "place": [
+     {
+      "value": "north",
+      "label": "North"
+     }
+    ],
+    "time": [
+     {
+      "value": "9",
+      "label": "09:00"
+     }
+    ]
+   },
+   "enabled": [
+    "code"
+   ],
+   "errors": []
+  }
+ ],
+ "changes": [
+  {
+   "name": "changing a source clears everything that depended on it",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "a",
+    "place": "north",
+    "time": "9",
+    "agree": true,
+    "notes": "n"
+   },
+   "field": "group",
+   "value": "b",
+   "result": {
+    "group": "b",
+    "notes": "n",
+    "agree": true
+   }
+  },
+  {
+   "name": "changing the middle clears only what follows",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "a",
+    "place": "north",
+    "time": "9",
+    "agree": true
+   },
+   "field": "place",
+   "value": "south",
+   "result": {
+    "group": "a",
+    "place": "south",
+    "agree": true
+   }
+  },
+  {
+   "name": "the same value changes nothing",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "a",
+    "place": "north",
+    "time": "9",
+    "agree": true
+   },
+   "field": "group",
+   "value": "a",
+   "result": {
+    "group": "a",
+    "place": "north",
+    "time": "9",
+    "agree": true
+   }
+  },
+  {
+   "name": "clearing an answer disables dependents",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {
+    "group": "a",
+    "place": "north",
+    "time": "9",
+    "agree": true
+   },
+   "field": "group",
+   "value": null,
+   "result": {
+    "agree": true
+   }
+  },
+  {
+   "name": "a disabled field does not keep a new answer",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "answers": {},
+   "field": "time",
+   "value": "9",
+   "result": {}
+  },
+  {
+   "name": "answers that disable a field remove its answer",
+   "fields": [
+    {
+     "id": "extra",
+     "type": "checkbox",
+     "label": "Extra"
+    },
+    {
+     "id": "more",
+     "type": "shortText",
+     "label": "More",
+     "enabledWhen": {
+      "field": "extra",
+      "op": "equals",
+      "value": false
+     },
+     "required": true
+    }
+   ],
+   "answers": {
+    "more": "kept?"
+   },
+   "field": "extra",
+   "value": true,
+   "result": {
+    "extra": true
+   }
+  }
+ ],
+ "definitions": [
+  {
+   "name": "a usable form",
+   "fields": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "identity and type",
+   "fields": [
+    {
+     "id": "1st",
+     "type": "shortText",
+     "label": "1st"
+    },
+    {
+     "id": "x",
+     "type": "shortText",
+     "label": "X"
+    },
+    {
+     "id": "x",
+     "type": "shortText",
+     "label": "X"
+    },
+    {
+     "id": "odd",
+     "type": "date",
+     "label": "Odd"
+    }
+   ],
+   "errors": [
+    [
+     "1st",
+     "id",
+     "A field ID is not valid."
+    ],
+    [
+     "x",
+     "duplicate",
+     "The field ID x is used more than once."
+    ],
+    [
+     "odd",
+     "type",
+     "Odd has an unknown type."
+    ]
+   ]
+  },
+  {
+   "name": "an ID with a trailing newline",
+   "fields": [
+    {
+     "id": "x\n",
+     "type": "shortText",
+     "label": "X"
+    }
+   ],
+   "errors": [
+    [
+     "x\n",
+     "id",
+     "A field ID is not valid."
+    ]
+   ]
+  },
+  {
+   "name": "missing text",
+   "fields": [
+    {
+     "id": "a",
+     "type": "content",
+     "text": " "
+    },
+    {
+     "id": "b",
+     "type": "shortText",
+     "label": "\ufeff"
+    },
+    {
+     "id": "c",
+     "type": "content",
+     "text": "ok",
+     "required": true
+    }
+   ],
+   "errors": [
+    [
+     "a",
+     "text",
+     "Enter the text to show."
+    ],
+    [
+     "b",
+     "label",
+     "Enter a label."
+    ],
+    [
+     "c",
+     "required",
+     "Read-only text cannot be required."
+    ]
+   ]
+  },
+  {
+   "name": "long label",
+   "fields": [
+    {
+     "id": "a",
+     "type": "shortText",
+     "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ],
+   "errors": [
+    [
+     "a",
+     "length",
+     "a has text that is too long."
+    ]
+   ]
+  },
+  {
+   "name": "options",
+   "fields": [
+    {
+     "id": "a",
+     "type": "select",
+     "label": "A"
+    },
+    {
+     "id": "b",
+     "type": "select",
+     "label": "B",
+     "options": []
+    },
+    {
+     "id": "c",
+     "type": "select",
+     "label": "C",
+     "options": [
+      {
+       "value": "1",
+       "label": "x"
+      },
+      {
+       "value": "1",
+       "label": "y"
+      }
+     ]
+    },
+    {
+     "id": "d",
+     "type": "shortText",
+     "label": "D",
+     "options": [
+      {
+       "value": "1",
+       "label": "x"
+      }
+     ]
+    },
+    {
+     "id": "e",
+     "type": "select",
+     "label": "E",
+     "options": [
+      {
+       "value": "1",
+       "label": "x"
+      }
+     ],
+     "optionsFrom": {
+      "source": "s",
+      "dependsOn": []
+     }
+    }
+   ],
+   "errors": [
+    [
+     "a",
+     "options",
+     "A needs at least one option, and each needs its own value and label."
+    ],
+    [
+     "b",
+     "options",
+     "B needs at least one option, and each needs its own value and label."
+    ],
+    [
+     "c",
+     "options",
+     "C needs at least one option, and each needs its own value and label."
+    ],
+    [
+     "d",
+     "options",
+     "D needs at least one option, and each needs its own value and label."
+    ],
+    [
+     "e",
+     "options",
+     "E needs at least one option, and each needs its own value and label."
+    ]
+   ]
+  },
+  {
+   "name": "limits",
+   "fields": [
+    {
+     "id": "a",
+     "type": "shortText",
+     "label": "A",
+     "maxLength": 0
+    },
+    {
+     "id": "b",
+     "type": "shortText",
+     "label": "B",
+     "minLength": 5,
+     "maxLength": 4
+    },
+    {
+     "id": "c",
+     "type": "shortText",
+     "label": "C",
+     "maxLength": 10001
+    },
+    {
+     "id": "d",
+     "type": "checkbox",
+     "label": "D",
+     "maxLength": 5
+    },
+    {
+     "id": "e",
+     "type": "shortText",
+     "label": "E",
+     "minLength": -1
+    }
+   ],
+   "errors": [
+    [
+     "a",
+     "limits",
+     "A has character limits that are not valid."
+    ],
+    [
+     "b",
+     "limits",
+     "B has character limits that are not valid."
+    ],
+    [
+     "c",
+     "limits",
+     "C has character limits that are not valid."
+    ],
+    [
+     "d",
+     "limits",
+     "D has character limits that are not valid."
+    ],
+    [
+     "e",
+     "limits",
+     "E has character limits that are not valid."
+    ]
+   ]
+  },
+  {
+   "name": "conditions",
+   "fields": [
+    {
+     "id": "code",
+     "type": "shortText",
+     "label": "Code"
+    },
+    {
+     "id": "extra",
+     "type": "checkbox",
+     "label": "Extra"
+    },
+    {
+     "id": "a",
+     "type": "shortText",
+     "label": "A",
+     "enabledWhen": {
+      "field": "b",
+      "op": "answered"
+     }
+    },
+    {
+     "id": "b",
+     "type": "shortText",
+     "label": "B",
+     "enabledWhen": {
+      "field": "code",
+      "op": "contains",
+      "value": "x"
+     }
+    },
+    {
+     "id": "c",
+     "type": "shortText",
+     "label": "C",
+     "enabledWhen": {
+      "field": "code",
+      "op": "equals"
+     }
+    },
+    {
+     "id": "d",
+     "type": "shortText",
+     "label": "D",
+     "enabledWhen": {
+      "field": "extra",
+      "op": "equals",
+      "value": "x"
+     }
+    },
+    {
+     "id": "e",
+     "type": "shortText",
+     "label": "E",
+     "enabledWhen": {
+      "all": []
+     }
+    },
+    {
+     "id": "f",
+     "type": "shortText",
+     "label": "F",
+     "enabledWhen": {
+      "all": [
+       {
+        "all": [
+         {
+          "all": [
+           {
+            "all": [
+             {
+              "all": [
+               {
+                "field": "code",
+                "op": "answered"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "g",
+     "type": "shortText",
+     "label": "G",
+     "enabledWhen": {
+      "field": "extra",
+      "op": "notEquals",
+      "value": true
+     }
+    },
+    {
+     "id": "h",
+     "type": "shortText",
+     "label": "H",
+     "enabledWhen": {
+      "field": "code",
+      "op": "answered",
+      "value": "x"
+     }
+    },
+    {
+     "id": "i",
+     "type": "shortText",
+     "label": "I",
+     "enabledWhen": {
+      "all": [
+       {
+        "field": "code",
+        "op": "answered"
+       }
+      ],
+      "any": [
+       {
+        "field": "code",
+        "op": "answered"
+       }
+      ]
+     }
+    }
+   ],
+   "errors": [
+    [
+     "a",
+     "condition",
+     "A has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "b",
+     "condition",
+     "B has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "c",
+     "condition",
+     "C has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "d",
+     "condition",
+     "D has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "e",
+     "condition",
+     "E has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "f",
+     "condition",
+     "F has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "g",
+     "condition",
+     "G has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "h",
+     "condition",
+     "H has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "i",
+     "condition",
+     "I has a condition that is not valid. It can only use fields above it."
+    ]
+   ]
+  },
+  {
+   "name": "dependencies must come first",
+   "fields": [
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "errors": [
+    [
+     "place",
+     "condition",
+     "Place has a condition that is not valid. It can only use fields above it."
+    ],
+    [
+     "place",
+     "dependsOn",
+     "Place depends on a field that is not above it."
+    ]
+   ]
+  }
+ ],
+ "edits": [
+  {
+   "name": "fields can be added to the end",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "open fields can change, move and go",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "terms",
+     "type": "content",
+     "label": "",
+     "text": "The terms."
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Anything else",
+     "maxLength": 10,
+     "required": true
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "defaults written out are not a change",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true,
+     "help": null
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "a locked field cannot change",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Team",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": false,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "errors": [
+    [
+     "group",
+     "locked",
+     "Group has settings that cannot be changed."
+    ],
+    [
+     "place",
+     "locked",
+     "Place has settings that cannot be changed."
+    ]
+   ]
+  },
+  {
+   "name": "a browser cannot unlock a field",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": false,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": false
+    }
+   ],
+   "errors": [
+    [
+     "group",
+     "locked",
+     "Group has settings that cannot be changed."
+    ],
+    [
+     "time",
+     "locked",
+     "Time has settings that cannot be changed."
+    ]
+   ]
+  },
+  {
+   "name": "a locked field cannot be removed",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "errors": [
+    [
+     "time",
+     "locked",
+     "Time cannot be removed."
+    ]
+   ]
+  },
+  {
+   "name": "nothing goes before a pinned field",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    },
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "errors": [
+    [
+     "group",
+     "pinned",
+     "Group cannot be moved."
+    ],
+    [
+     "place",
+     "pinned",
+     "Place cannot be moved."
+    ],
+    [
+     "time",
+     "pinned",
+     "Time cannot be moved."
+    ]
+   ]
+  },
+  {
+   "name": "a locked field that is not pinned can move",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10,
+     "locked": true
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "agree",
+     "type": "checkbox",
+     "label": "I agree",
+     "required": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10,
+     "locked": true
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "a pinned field that is not locked can change but not go",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Comments",
+     "maxLength": 10,
+     "pinned": true
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "a pinned field cannot be removed",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "errors": [
+    [
+     "notes",
+     "locked",
+     "Notes cannot be removed."
+    ]
+   ]
+  },
+  {
+   "name": "editors cannot use application settings",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10,
+     "locked": true
+    },
+    {
+     "id": "place2",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": false,
+     "pinned": false
+    }
+   ],
+   "errors": [
+    [
+     "notes",
+     "locked",
+     "Notes uses settings that only the application can set."
+    ],
+    [
+     "place2",
+     "notAllowed",
+     "Place has a type that cannot be added to this form."
+    ],
+    [
+     "place2",
+     "locked",
+     "Place uses settings that only the application can set."
+    ]
+   ]
+  },
+  {
+   "name": "an open field keeps its type",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "Notes",
+     "maxLength": 10
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "shortText",
+     "label": "Notes"
+    }
+   ],
+   "errors": [
+    [
+     "notes",
+     "locked",
+     "Notes has settings that cannot be changed."
+    ]
+   ]
+  },
+  {
+   "name": "the result must still be a usable form",
+   "editorFieldTypes": [
+    "shortText",
+    "longText",
+    "checkbox",
+    "content"
+   ],
+   "current": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    }
+   ],
+   "proposed": [
+    {
+     "id": "group",
+     "type": "select",
+     "label": "Group",
+     "required": true,
+     "options": [
+      {
+       "value": "a",
+       "label": "A"
+      },
+      {
+       "value": "b",
+       "label": "B"
+      }
+     ],
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "place",
+     "type": "select",
+     "label": "Place",
+     "required": true,
+     "optionsFrom": {
+      "source": "places",
+      "dependsOn": [
+       "group"
+      ]
+     },
+     "enabledWhen": {
+      "field": "group",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "time",
+     "type": "select",
+     "label": "Time",
+     "required": true,
+     "optionsFrom": {
+      "source": "times",
+      "dependsOn": [
+       "group",
+       "place"
+      ]
+     },
+     "enabledWhen": {
+      "field": "place",
+      "op": "answered"
+     },
+     "locked": true,
+     "pinned": true
+    },
+    {
+     "id": "notes",
+     "type": "longText",
+     "label": "",
+     "maxLength": 10
+    }
+   ],
+   "errors": [
+    [
+     "notes",
+     "label",
+     "Enter a label."
+    ]
+   ]
+  }
+ ]
+}

@@ -1,0 +1,59 @@
+@* Edits the fields that the application left open, and saves them as a new version. react.tsx renders the same elements. *@
+@if (session is null || (session.Status == FormSessionStatus.Loading && session.Message == ""))
+{
+    <p class="omny-form-status">Loading…</p>
+}
+else if (session.Status == FormSessionStatus.Missing)
+{
+    <p class="omny-form-status">This form is not available.</p>
+}
+else if (session.Form is null)
+{
+    <p role="alert">@session.Message</p>
+}
+else
+{
+    <div class="omny-editor">
+        <h2>@session.Form.Title</h2>
+        <p class="omny-version">Version @session.Form.Version</p>
+        <ol>
+            @foreach (var (index, field) in session.Fields.Index())
+            {
+                <EditorField @key="field.Id" Session="session" Field="field" Index="index" />
+            }
+        </ol>
+        <div class="omny-add" role="group" aria-label="Add a field">
+            @foreach (var type in session.Form.EditorFieldTypes)
+            {
+                <button @key="type" type="button" @onclick="() => session.Add(type)">Add @FieldNames.For(type).ToLowerInvariant()</button>
+            }
+        </div>
+        @if (session.Message != "")
+        {
+            <p role="status">@session.Message</p>
+        }
+        <button type="button" disabled="@(session.Status == FormSessionStatus.Sending)" @onclick="Save">Save form</button>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public FormClient Client { get; set; } = default!;
+    [Parameter, EditorRequired] public string FormId { get; set; } = "";
+    [Parameter] public EventCallback<int> OnSaved { get; set; }
+
+    private (FormClient, string) loaded;
+    private FormEditorSession? session;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded == (Client, FormId)) return;
+        loaded = (Client, FormId);
+        session = new FormEditorSession(Client, FormId, () => InvokeAsync(StateHasChanged));
+        await session.LoadAsync();
+    }
+
+    private async Task Save()
+    {
+        if (await session!.SaveAsync()) await OnSaved.InvokeAsync(session.Form!.Version);
+    }
+}

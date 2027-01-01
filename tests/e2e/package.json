@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node run.mjs"
+    "test": "node run.mjs",
+    "test:forms": "playwright test --config forms.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1"

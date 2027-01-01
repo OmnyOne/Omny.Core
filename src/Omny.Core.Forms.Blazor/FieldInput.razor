@@ -1,0 +1,68 @@
+@if (Field.Type == FormFieldTypes.Content)
+{
+    <section class="omny-content">
+        @if (Field.Label != "")
+        {
+            <h3>@Field.Label</h3>
+        }
+        <p>@Field.Text</p>
+    </section>
+}
+else
+{
+    <div class="omny-field omny-@Field.Type">
+        @if (Field.Type == FormFieldTypes.Checkbox)
+        {
+            <input type="checkbox" @attributes="Common" checked="@(Answer?.Checked == true)"
+                   @onchange="args => Set(args.Value is true)" />
+        }
+        <label for="@Id">@Field.Label@if (Field.Required) {<span aria-hidden="true"> *</span>}</label>
+        @switch (Field.Type)
+        {
+            case FormFieldTypes.ShortText:
+                <input type="text" @attributes="Common" value="@Text" @oninput="args => SetText(args.Value as string)" />
+                break;
+            case FormFieldTypes.LongText:
+                <textarea rows="4" @attributes="Common" value="@Text" @oninput="args => SetText(args.Value as string)"></textarea>
+                break;
+            case FormFieldTypes.Select:
+                <select @attributes="Common" value="@Text" @onchange="args => SetText(args.Value as string)">
+                    <option value="">@(Session.IsLoading(Field) ? "Loading…" : "Choose…")</option>
+                    @foreach (var option in Session.OptionsFor(Field))
+                    {
+                        <option @key="option.Value" value="@option.Value">@option.Label</option>
+                    }
+                </select>
+                break;
+        }
+        @if ((Message ?? Field.Help) is { Length: > 0 } note)
+        {
+            <p id="@($"{Id}-note")" class="@(Message is null ? "omny-help" : "omny-error")">@note</p>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public FormSession Session { get; set; } = default!;
+    [Parameter, EditorRequired] public FormField Field { get; set; } = default!;
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+
+    private FormValue? Answer => Session.Answers.GetValueOrDefault(Field.Id);
+    private string Text => Answer?.Text ?? "";
+    private string? Message => Session.ErrorFor(Field);
+
+    private Dictionary<string, object> Common
+    {
+        get
+        {
+            var attributes = new Dictionary<string, object> { ["id"] = Id, ["disabled"] = !Session.IsEnabled(Field) };
+            if (Field.Required) attributes["aria-required"] = "true";
+            if (Message is not null) attributes["aria-invalid"] = "true";
+            if ((Message ?? Field.Help) is { Length: > 0 }) attributes["aria-describedby"] = Id + "-note";
+            return attributes;
+        }
+    }
+
+    private Task SetText(string? text) => text is null || (text == "" && Field.Type == FormFieldTypes.Select) ? Set(null) : Set(text);
+    private Task Set(FormValue? value) => Session.SetAnswerAsync(Field.Id, value);
+}

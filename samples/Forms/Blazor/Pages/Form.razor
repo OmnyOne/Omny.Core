@@ -1,0 +1,9 @@
+@page "/programs/{Id}/form"
+@inject FormClient Client
+
+<h1>Registration form</h1>
+<OmnyFormEditor Client="Client" FormId="@Id" />
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+}

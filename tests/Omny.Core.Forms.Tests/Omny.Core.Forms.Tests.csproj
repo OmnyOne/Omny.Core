@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../src/Omny.Core.Forms.Web/Omny.Core.Forms.Web.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Forms.Blazor/Omny.Core.Forms.Blazor.csproj" />
+    <Content Include="../forms/conformance.json" Link="conformance.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
