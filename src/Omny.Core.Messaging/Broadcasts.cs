@@ -27,11 +27,11 @@ public sealed record BroadcastGroup(Guid GroupId, string Name);
 public sealed record AudienceSummary(bool Everyone, IReadOnlyList<BroadcastGroup> Groups, int IndividualCount);
 
 public sealed record BroadcastSummary(Guid BroadcastId, string Subject, DateTimeOffset QueuedAt, string Status,
-    AudienceSummary Audience, int RecipientCount);
+    AudienceSummary Audience, int RecipientCount, int FailedCount);
 
 public sealed record BroadcastDetail(Guid BroadcastId, string Subject, string Body, DateTimeOffset QueuedAt,
     DateTimeOffset? CompletedAt, string Status, Guid SenderId, string SenderName, AudienceSummary Audience,
-    int RecipientCount);
+    int RecipientCount, int FailedCount);
 
 public sealed record BroadcastRecipient(Guid MemberId, string Name, string Email, bool Individual, string Status,
     string? FailureReason, DateTimeOffset? CompletedAt);
@@ -47,8 +47,10 @@ public sealed record BroadcastQueued(string TenantId, Guid BroadcastId);
 public sealed record BroadcastEmailQueued(string TenantId, Guid BroadcastId, MemberContact Recipient,
     string Subject, string Body);
 
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(BroadcastQueued))]
 [JsonSerializable(typeof(BroadcastEmailQueued))]
+[JsonSerializable(typeof(EmailFeedback))]
 internal partial class MessagingJson : JsonSerializerContext;
 
 /// <summary>Sends a message to members and keeps what was sent and who received it.</summary>
@@ -56,6 +58,7 @@ public sealed class Broadcasts(ISql sql, SqlEvents events, IMemberContacts conta
 {
     public const string QueuedEvent = "omny.broadcast-queued.v1";
     public const string EmailEvent = "omny.broadcast-email.v1";
+    public const string Kind = "broadcast";
     public const int MaxSubject = 255;
     public const int MaxBody = 20_000;
     public const int RecipientsPerPage = 100;
@@ -140,15 +143,17 @@ public sealed class Broadcasts(ISql sql, SqlEvents events, IMemberContacts conta
         CancellationToken cancellationToken = default)
     {
         var rows = await sql.QueryAsync(tenant, new SqlStatement("""
-            SELECT id, subject, CAST(queued_at AS text), status, everyone, CAST(individual_count AS bigint), CAST(recipient_count AS bigint)
-            FROM omny_broadcasts WHERE tenant_id = @tenant ORDER BY queued_at DESC LIMIT @take
+            SELECT id, subject, CAST(queued_at AS text), status, everyone, CAST(individual_count AS bigint), CAST(recipient_count AS bigint),
+                   (SELECT CAST(count(*) AS bigint) FROM omny_broadcast_recipients r
+                       WHERE r.tenant_id = b.tenant_id AND r.broadcast_id = b.id AND r.status = 'Failed')
+            FROM omny_broadcasts b WHERE tenant_id = @tenant ORDER BY queued_at DESC LIMIT @take
             """, new("tenant", tenant.Id), new("take", take)),
             row => (Id: row.GetGuid(0), Subject: row.GetString(1), QueuedAt: Time(row.GetString(2)), Status: row.GetString(3),
-                Everyone: row.GetBoolean(4), Individuals: row.GetInt64(5), Recipients: row.GetInt64(6)), cancellationToken);
+                Everyone: row.GetBoolean(4), Individuals: row.GetInt64(5), Recipients: row.GetInt64(6), Failed: row.GetInt64(7)), cancellationToken);
         var groups = await GroupsAsync(tenant, rows.Select(row => row.Id).ToArray(), cancellationToken);
         return rows.Select(row => new BroadcastSummary(row.Id, row.Subject, row.QueuedAt, row.Status,
             new AudienceSummary(row.Everyone, groups[row.Id].ToArray(), checked((int)row.Individuals)),
-            checked((int)row.Recipients))).ToArray();
+            checked((int)row.Recipients), checked((int)row.Failed))).ToArray();
     }
 
     public async ValueTask<BroadcastDetail?> FindAsync(Tenant tenant, Guid broadcastId,
@@ -156,19 +161,21 @@ public sealed class Broadcasts(ISql sql, SqlEvents events, IMemberContacts conta
     {
         var rows = await sql.QueryAsync(tenant, new SqlStatement("""
             SELECT subject, body, CAST(queued_at AS text), COALESCE(CAST(completed_at AS text), ''), status, sender_id,
-                   sender_name, everyone, CAST(individual_count AS bigint), CAST(recipient_count AS bigint)
-            FROM omny_broadcasts WHERE tenant_id = @tenant AND id = @id
+                   sender_name, everyone, CAST(individual_count AS bigint), CAST(recipient_count AS bigint),
+                   (SELECT CAST(count(*) AS bigint) FROM omny_broadcast_recipients r
+                       WHERE r.tenant_id = b.tenant_id AND r.broadcast_id = b.id AND r.status = 'Failed')
+            FROM omny_broadcasts b WHERE tenant_id = @tenant AND id = @id
             """, new("tenant", tenant.Id), new("id", broadcastId)),
             row => (Subject: row.GetString(0), Body: row.GetString(1), QueuedAt: Time(row.GetString(2)),
                 Completed: row.GetString(3), Status: row.GetString(4), SenderId: row.GetGuid(5), Sender: row.GetString(6),
-                Everyone: row.GetBoolean(7), Individuals: row.GetInt64(8), Recipients: row.GetInt64(9)), cancellationToken);
+                Everyone: row.GetBoolean(7), Individuals: row.GetInt64(8), Recipients: row.GetInt64(9), Failed: row.GetInt64(10)), cancellationToken);
         if (rows.Count == 0) return null;
         var found = rows[0];
         var groups = await GroupsAsync(tenant, [broadcastId], cancellationToken);
         return new BroadcastDetail(broadcastId, found.Subject, found.Body, found.QueuedAt,
             found.Completed.Length == 0 ? null : Time(found.Completed), found.Status, found.SenderId, found.Sender,
             new AudienceSummary(found.Everyone, groups[broadcastId].ToArray(), checked((int)found.Individuals)),
-            checked((int)found.Recipients));
+            checked((int)found.Recipients), checked((int)found.Failed));
     }
 
     /// <summary>A message can reach every member, so its recipients are read a page at a time.</summary>
@@ -223,38 +230,56 @@ public sealed class Broadcasts(ISql sql, SqlEvents events, IMemberContacts conta
                     delivery.Envelope.UserContext)).ToArray(), token);
             } while (messages.Count == RowsPerStatement);
         });
-        handlers.Subscribe(EmailEvent, MessagingJson.Default.BroadcastEmailQueued, async (message, _, token) =>
+        handlers.Subscribe(EmailEvent, MessagingJson.Default.BroadcastEmailQueued, async (message, delivery, token) =>
         {
             var tenant = new Tenant(message.TenantId);
-            string status;
-            string? failure = null;
-            // A rejected address is recorded as failed. Other errors escape, so the event is retried.
-            try
-            {
-                status = (await email.SendAsync(new EmailMessage(message.Recipient.Email, message.Subject, message.Body),
-                    token)).ToString();
-            }
-            catch (EmailRejectedException rejected) { (status, failure) = ("Failed", rejected.Message); }
+            var attempt = await EmailDelivery.SendAsync(session, email, new EmailMessage(message.Recipient.Email,
+                message.Subject, message.Body,
+                Reference: new(tenant.Id, Kind, message.BroadcastId, message.Recipient.Id)), delivery, token);
 
             // Recipients finish concurrently. Writing the broadcast row makes them take turns, so one sees the last delivery.
-            await session.ExecuteAsync(tenant, new SqlStatement(
-                "UPDATE omny_broadcasts SET status = status WHERE tenant_id = @tenant AND id = @id",
-                new("tenant", tenant.Id), new("id", message.BroadcastId)), token);
+            await LockAsync(session, tenant, message.BroadcastId, token);
             await session.ExecuteAsync(tenant, new SqlStatement("""
                 UPDATE omny_broadcast_recipients SET status = @status, failure_reason = @failure, completed_at = @at
                 WHERE tenant_id = @tenant AND broadcast_id = @id AND member_id = @member AND status = 'Queued'
                 """, new("tenant", tenant.Id), new("id", message.BroadcastId), new("member", message.Recipient.Id),
-                new("status", status), new("failure", failure), new("at", DateTimeOffset.UtcNow)), token);
-            await session.ExecuteAsync(tenant, new SqlStatement("""
-                UPDATE omny_broadcasts SET completed_at = @at, status = CASE
-                    WHEN EXISTS (SELECT 1 FROM omny_broadcast_recipients WHERE tenant_id = @tenant AND broadcast_id = @id AND status = 'Sent') THEN 'Sent'
-                    WHEN EXISTS (SELECT 1 FROM omny_broadcast_recipients WHERE tenant_id = @tenant AND broadcast_id = @id AND status = 'Captured') THEN 'Captured'
-                    ELSE 'Failed' END
-                WHERE tenant_id = @tenant AND id = @id AND status = 'Queued'
-                  AND NOT EXISTS (SELECT 1 FROM omny_broadcast_recipients WHERE tenant_id = @tenant AND broadcast_id = @id AND status = 'Queued')
-                """, new("tenant", tenant.Id), new("id", message.BroadcastId), new("at", DateTimeOffset.UtcNow)), token);
+                new("status", attempt.Status), new("failure", attempt.FailureReason), new("at", DateTimeOffset.UtcNow)), token);
+            await CompleteAsync(session, tenant, message.BroadcastId, token);
+        });
+        handlers.Subscribe(EmailFeedback.EventType, MessagingJson.Default.EmailFeedback, async (feedback, _, token) =>
+        {
+            var tenant = new Tenant(feedback.Reference.TenantId);
+            await EmailDelivery.RecordAsync(session, feedback.Reference, feedback.Recipient, feedback.Subject, feedback.Type,
+                feedback.Reason, feedback.OccurredAt, token);
+            if (feedback.Reference.Kind != Kind) return;
+
+            // A complaint means the message arrived. Anything else means it did not.
+            var complained = feedback.Type == EmailFailureType.Complained;
+            await LockAsync(session, tenant, feedback.Reference.Id, token);
+            await session.ExecuteAsync(tenant, new SqlStatement(
+                "UPDATE omny_broadcast_recipients SET "
+                + (complained ? "" : "status = 'Failed', ")
+                + "failure_reason = @reason WHERE tenant_id = @tenant AND broadcast_id = @id AND member_id = @member",
+                new("tenant", tenant.Id), new("id", feedback.Reference.Id), new("member", feedback.Reference.MemberId),
+                new("reason", complained ? "Reported as spam" : $"{feedback.Type}: {feedback.Reason}")), token);
+            if (!complained) await CompleteAsync(session, tenant, feedback.Reference.Id, token);
         });
     }
+
+    private static async ValueTask LockAsync(ISql session, Tenant tenant, Guid broadcastId, CancellationToken token) =>
+        await session.ExecuteAsync(tenant, new SqlStatement(
+            "UPDATE omny_broadcasts SET status = status WHERE tenant_id = @tenant AND id = @id",
+            new("tenant", tenant.Id), new("id", broadcastId)), token);
+
+    private static async ValueTask CompleteAsync(ISql session, Tenant tenant, Guid broadcastId, CancellationToken token) =>
+        await session.ExecuteAsync(tenant, new SqlStatement("""
+            UPDATE omny_broadcasts SET completed_at = @at, status = CASE
+                WHEN EXISTS (SELECT 1 FROM omny_broadcast_recipients WHERE tenant_id = @tenant AND broadcast_id = @id AND status = 'Sent') THEN 'Sent'
+                WHEN EXISTS (SELECT 1 FROM omny_broadcast_recipients WHERE tenant_id = @tenant AND broadcast_id = @id AND status = 'Captured') THEN 'Captured'
+                ELSE 'Failed' END
+            WHERE tenant_id = @tenant AND id = @id AND status = 'Queued'
+              AND NOT EXISTS (SELECT 1 FROM omny_broadcast_recipients WHERE tenant_id = @tenant AND broadcast_id = @id AND status = 'Queued')
+            """, new("tenant", tenant.Id), new("id", broadcastId), new("at", DateTimeOffset.UtcNow)), token);
 
     private async ValueTask<ILookup<Guid, BroadcastGroup>> GroupsAsync(Tenant tenant, Guid[] broadcastIds,
         CancellationToken cancellationToken)

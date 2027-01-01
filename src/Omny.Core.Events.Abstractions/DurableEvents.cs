@@ -11,7 +11,8 @@ public sealed record EventEnvelope(Guid Id, string Type, string SourceId, string
     JsonElement Payload, string? TraceParent, string? TraceState, EventUserContext? UserContext = null,
     string? RootTraceId = null);
 
-public sealed record EventDelivery(EventEnvelope Envelope, string InvocationId);
+/// <param name="LastAttempt">The transport will not deliver the event again if this attempt fails.</param>
+public sealed record EventDelivery(EventEnvelope Envelope, string InvocationId, bool LastAttempt = false);
 
 public static class DurableEvents
 {

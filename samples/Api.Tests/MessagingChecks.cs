@@ -1,5 +1,7 @@
 using Npgsql;
 using Omny.Core.Email;
+using Omny.Core.Email.Ses;
+using Omny.Core.Events.Lambda;
 using Omny.Core.Events;
 using Omny.Core.Events.Postgres;
 using Omny.Core.Events.Sql;
@@ -74,6 +76,38 @@ internal static class MessagingChecks
         Require((await broadcasts.ListRecipientsAsync(tenant, sent.BroadcastId, "N_1", 1)).Total == 1, "search");
         Require((await broadcasts.ListRecipientsAsync(tenant, sent.BroadcastId, "%", 1)).Total == 0, "literal search");
         Require(await broadcasts.FindAsync(new Tenant("another"), sent.BroadcastId) is null, "tenant");
+        Require(found.FailedCount == 1 && listed.FailedCount == 1, "failed count");
+        var refused = (await EmailDelivery.ListFailuresAsync(sql, tenant, 10)).Single();
+        Require(refused is { Type: "Refused", Kind: Broadcasts.Kind, Reason: "Rejected." } && refused.MemberId == cy.Id,
+            "refused");
+
+        // A provider reports a bounce and a complaint through the event queue, possibly more than once.
+        var reference = new EmailReference(tenant.Id, Broadcasts.Kind, sent.BroadcastId, ann.Id);
+        var bounce = await FeedbackChecks.ReportAsync(reference, ann.Email, "Bounce");
+        var complaint = await FeedbackChecks.ReportAsync(reference, ann.Email, "Complaint");
+        var lambda = new LambdaEvents(events, transport, [tenant], handlers, "messaging", SesFeedback.Read);
+        var handled = await lambda.HandleAsync(new LambdaEventInvocation(
+            [new("1", bounce), new("2", bounce), new("3", complaint), new("4", """{"source":"aws.ses","detail":{}}""")]),
+            new TestLambdaContext());
+        Require(handled.BatchItemFailures.Length == 0, "feedback batch");
+        var failures = await EmailDelivery.ListFailuresAsync(sql, tenant, 10);
+        Require(failures.Count == 3 && failures.Any(failure => failure is { Type: "Bounced", Reason: "550 no such user" })
+            && failures.Any(failure => failure.Type == "Complained"), "feedback " + failures.Count);
+        var bounced = (await broadcasts.ListRecipientsAsync(tenant, sent.BroadcastId, "Ann", 1)).Items.Single();
+        Require(bounced is { Status: "Failed", FailureReason: "Reported as spam" }, "recipient " + bounced.FailureReason);
+
+        // Errors are retried until the queue's last attempt, which records the failure instead of losing it.
+        var message = new EmailMessage("down@example.test", "Down", "Body", Reference: reference with { Id = Guid.NewGuid() });
+        var attempted = DurableEvents.Create("test", "test", tenant.Id, "x", MessagingTestJson.Default.String);
+        try
+        {
+            await EmailDelivery.SendAsync(sql, new BrokenSender(), message, new(attempted, "1"), default);
+            throw new InvalidOperationException("Messaging check failed: retry");
+        }
+        catch (IOException) { }
+        var gaveUp = await EmailDelivery.SendAsync(sql, new BrokenSender(), message, new(attempted, "5", true), default);
+        Require(gaveUp.Status == "Failed"
+            && (await EmailDelivery.ListFailuresAsync(sql, tenant, 10)).Any(failure => failure.Type == "GaveUp"), "gave up");
     }
 
     private static void Require(bool condition, string what)
@@ -105,6 +139,12 @@ internal static class MessagingChecks
             CancellationToken cancellationToken) =>
             ValueTask.FromResult<IReadOnlyList<MemberContact>>(
                 members.Where(member => ids is null || ids.Contains(member.Id)).ToArray());
+    }
+
+    private sealed class BrokenSender : IEmailSender
+    {
+        public ValueTask<EmailOutcome> SendAsync(EmailMessage message, CancellationToken cancellationToken) =>
+            throw new IOException("The provider is unreachable.");
     }
 
     private sealed class RejectingSender : IEmailSender

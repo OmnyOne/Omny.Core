@@ -77,6 +77,12 @@ Role changes made through `ITenantRoleManagement` take effect at once. Each chan
 
 A broadcast stores its audience as data, not as a sentence: whether it went to everyone, the chosen groups with their names at that time, and how many members were added individually who were in none of those groups. The product words it, so it can be translated. The recipients are recorded when the message is queued, so later changes to a group do not alter history. Subjects, bodies, and group names are kept as written.
 
+### Delivery failures
+
+Emails that carry an `EmailReference` and are sent through `EmailDelivery` are recorded when they fail: refused by the provider, given up after the queue's last attempt, or reported later as a bounce, complaint, or rejection. Broadcast recipients show the same outcome. `EmailDelivery.ListFailuresAsync` returns them all for a tenant.
+
+On AWS, the deployment gives SES a configuration set that publishes those reports to the default EventBridge bus, and a rule sends them to the event queue. It does this only when SES sends from the region the application is deployed in. The emulator and local runs have no provider, so they record only refusals and send errors. Opens, clicks, and delivery delays are not recorded.
+
 ## Decisions for later iterations
 
 See the [roadmap and tenant customization pattern](roadmap.md) for the implemented scheduling example, proposed sequence, and open questions.

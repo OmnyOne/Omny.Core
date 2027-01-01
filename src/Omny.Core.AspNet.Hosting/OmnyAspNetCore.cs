@@ -155,7 +155,8 @@ public static class OmnyAspNetCore
                 provider.GetRequiredService<BrowserOidcEndpoints>(), allowLoopback);
         });
         services.TryAddSingleton<IEmailSender>(_ => config[SesEmailSender.FromVariable] is { Length: > 0 } from
-            ? SesEmailSender.Create(from, config[SesEmailSender.RegionVariable])
+            ? SesEmailSender.Create(from, config[SesEmailSender.RegionVariable],
+                config[SesEmailSender.ConfigurationSetVariable])
             : aws ? new UnconfiguredEmailSender() : new CapturedEmailSender());
         services.TryAddSingleton<PostgresEvents>();
         services.TryAddSingleton<OmnyEventHandlers>(_ => (_, _) =>
@@ -321,7 +322,7 @@ public static class OmnyAspNetCore
         _ = services.GetService<OpenTelemetry.Trace.TracerProvider>();
         var handlers = services.GetRequiredService<OmnyEventHandlers>();
         await new LambdaEvents(services.GetRequiredService<PostgresEvents>(), services.GetRequiredService<IEventTransport>(),
-            OutboxDatabases(app.Configuration, services), session => handlers(services, session), consumer)
+            OutboxDatabases(app.Configuration, services), session => handlers(services, session), consumer, SesFeedback.Read)
             .RunAsync(cancellationToken);
     }
 

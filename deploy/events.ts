@@ -4,6 +4,7 @@ import type { FunctionPackage } from "./packages.ts";
 import { lambdaAlarms, queueAlarms, sweepAlarm } from "./monitoring.ts";
 
 type Handler = { events: string[]; zip?: string };
+const maxAttempts = 5;
 
 export function lambdaLogGroup(name: string, prefix = "", options: pulumi.CustomResourceOptions = {}) {
     return new aws.cloudwatch.LogGroup(`${prefix}${name}-logs`, {
@@ -63,7 +64,7 @@ export function addEventDelivery(options: EventDeliveryOptions) {
         deadQueues.set(name, dead);
         queues.set(name, new aws.sqs.Queue(`${prefix}events-${name}`, {
             visibilityTimeoutSeconds: 180,
-            redrivePolicy: dead.arn.apply(arn => JSON.stringify({ deadLetterTargetArn: arn, maxReceiveCount: 5 })),
+            redrivePolicy: dead.arn.apply(arn => JSON.stringify({ deadLetterTargetArn: arn, maxReceiveCount: maxAttempts })),
             tags
         }, scoped));
     }
@@ -116,7 +117,8 @@ export function addEventDelivery(options: EventDeliveryOptions) {
             tracingConfig: { mode: operations ? "Active" : "PassThrough" },
             loggingConfig: { ...(logs ? { logGroup: logs.name } : {}), logFormat: "Text" },
             environment: { variables: { ...options.variables, ...queueVariables,
-                OTEL_SERVICE_NAME: `${prefix || "omny-"}event-${name}`, OMNY_EVENT_CONSUMER: name } },
+                OTEL_SERVICE_NAME: `${prefix || "omny-"}event-${name}`, OMNY_EVENT_CONSUMER: name,
+                OMNY_EVENT_MAX_ATTEMPTS: String(maxAttempts) } },
             tags
         }, { ...scoped, dependsOn: dependencies });
         if (operations) {
@@ -180,5 +182,5 @@ export function addEventDelivery(options: EventDeliveryOptions) {
         }, { ...scoped, dependsOn: invoke });
     }
 
-    return { variables: queueVariables, apiSend: sendPolicy("api-outbox-send", apiRole), subscribeRecovery, alarms };
+    return { defaultQueue, variables: queueVariables, apiSend: sendPolicy("api-outbox-send", apiRole), subscribeRecovery, alarms };
 }

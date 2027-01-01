@@ -190,6 +190,26 @@ const cachePolicy = cacheTable && pulumi.jsonStringify({ Version: "2012-10-17", 
     Effect: "Allow", Action: ["dynamodb:GetItem", "dynamodb:PutItem"], Resource: cacheTable.arn
 }] });
 
+// SES reports bounces and complaints to the default event bus in its own region, which is where the rule has to be.
+const emailRegion = manifest.EmailRegion ?? region;
+const emailFeedback = !!(manifest.EmailFrom && target === "aws" && manifest.EventBackend && emailRegion === region);
+if (manifest.EmailFrom && target === "aws" && manifest.EventBackend && !emailFeedback)
+    pulumi.log.warn(`Email bounces are not recorded: SES is in ${emailRegion} and the application is in ${region}.`);
+const emailEvents = emailFeedback ? new aws.sesv2.ConfigurationSet(name("email"), {
+    configurationSetName: `${appName}-${stackName}-email`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 64),
+    tags: { application: appName, managedBy: "omny-core-aspire", target }
+}, { provider }) : undefined;
+if (emailEvents) new aws.sesv2.ConfigurationSetEventDestination(name("email-feedback"), {
+    configurationSetName: emailEvents.configurationSetName,
+    eventDestinationName: "feedback",
+    eventDestination: {
+        enabled: true,
+        matchingEventTypes: ["BOUNCE", "COMPLAINT", "REJECT"],
+        eventBridgeDestination: { eventBusArn: aws.getCallerIdentityOutput({}, { provider }).accountId
+            .apply(account => `arn:aws:events:${region}:${account}:event-bus/default`) }
+    }
+}, { provider });
+
 const backendResources = manifest.Backends.map(backend => createBackend(backend));
 const apiRoutes = manifest.Routes.filter(route => !route.Frontend);
 const originByBackend = new Map(backendResources.map(item => [item.name, item]));
@@ -389,6 +409,7 @@ function createBackend(backend: DeploymentBackend) {
         environment.OMNY_EMAIL_FROM = manifest.EmailFrom;
         environment.OMNY_EMAIL_REGION = manifest.EmailRegion ?? region;
     }
+    if (emailEvents) environment.OMNY_EMAIL_CONFIGURATION_SET = emailEvents.configurationSetName;
     if (cacheTable && cachePolicy) {
         environment.OMNY_CACHE_TABLE = cacheTable.name;
         new aws.iam.RolePolicy(name(`${safe}-cache`), { role: role.id, policy: cachePolicy }, { provider });
@@ -408,6 +429,7 @@ function createBackend(backend: DeploymentBackend) {
         alarmActions, detailedAlarms: !minimumCost
     }) : undefined;
     if (logs) events?.subscribeRecovery(safe, logs);
+    if (events && emailEvents) routeEmailFeedback(events.defaultQueue, emailEvents);
     // Generated names cannot collide with functions that this stack does not own.
     const lambda = new aws.lambda.Function(name(safe), {
         role: role.arn,
@@ -462,6 +484,25 @@ function createBackend(backend: DeploymentBackend) {
         domainName: endpoint.apply(value => value.hostname),
         originPath: endpoint.apply(value => value.pathname === "/" ? undefined : value.pathname)
     };
+}
+
+// Feedback joins the event queue, so it has the same retries and dead-letter alarm as other events.
+function routeEmailFeedback(queue: aws.sqs.Queue, configurationSet: aws.sesv2.ConfigurationSet) {
+    const rule = new aws.cloudwatch.EventRule(name("email-feedback"), {
+        eventPattern: configurationSet.configurationSetName.apply(set => JSON.stringify({
+            source: ["aws.ses"],
+            "detail-type": ["Email Bounced", "Email Complaint Received", "Email Rejected"],
+            detail: { mail: { tags: { "ses:configuration-set": [set] } } }
+        }))
+    }, { provider });
+    new aws.sqs.QueuePolicy(name("email-feedback"), {
+        queueUrl: queue.url,
+        policy: pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+            Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sqs:SendMessage",
+            Resource: queue.arn, Condition: { ArnEquals: { "aws:SourceArn": rule.arn } }
+        }] })
+    }, { provider });
+    new aws.cloudwatch.EventTarget(name("email-feedback"), { rule: rule.name, arn: queue.arn }, { provider });
 }
 
 function sendEmailPolicy(from: string) {

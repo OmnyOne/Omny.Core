@@ -9,6 +9,7 @@
     <ProjectReference Include="../../src/Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />
     <ProjectReference Include="../Api/Omny.Sample.Api.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Messaging/Omny.Core.Messaging.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Email.Ses/Omny.Core.Email.Ses.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Postgres/Omny.Core.Postgres.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Caching.DynamoDb/Omny.Core.Caching.DynamoDb.csproj" />
     <ProjectReference Include="../../src/Omny.Core.Events.Lambda/Omny.Core.Events.Lambda.csproj" />

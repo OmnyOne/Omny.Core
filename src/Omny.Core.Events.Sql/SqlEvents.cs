@@ -124,7 +124,8 @@ public class SqlEvents(ITransactionalSql sql, IOutboxStatements statements)
         sql.QueryAsync(database, statements.PendingSources(sourceIds), row => row.GetString(0), cancellationToken);
 
     public ValueTask ConsumeAsync(EventEnvelope envelope, string invocationId, string consumer,
-        Func<ISql, DurableEventHandlers> handlers, CancellationToken cancellationToken = default)
+        Func<ISql, DurableEventHandlers> handlers, CancellationToken cancellationToken = default,
+        bool lastAttempt = false)
     {
         var tenant = new Tenant(envelope.TenantId);
         return sql.InTransactionAsync(tenant, async (session, token) =>
@@ -139,7 +140,7 @@ public class SqlEvents(ITransactionalSql sql, IOutboxStatements statements)
             using var activity = DurableEvents.Tracing.StartActivity("event handle", ActivityKind.Consumer, parent);
             activity?.SetTag("messaging.message.id", envelope.Id.ToString());
             activity?.SetTag("omny.event.type", envelope.Type);
-            await handlers(session).DispatchAsync(new(envelope, invocationId), token);
+            await handlers(session).DispatchAsync(new(envelope, invocationId, lastAttempt), token);
         }, cancellationToken);
     }
 }
