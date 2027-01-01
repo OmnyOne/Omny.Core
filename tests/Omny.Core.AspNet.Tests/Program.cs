@@ -38,3 +38,23 @@ foreach (var (address, local) in new[]
     if (BrowserOidcEndpoints.IsLocalHost(new Uri(address)) != local)
         throw new InvalidOperationException($"{address} must {(local ? "" : "not ")}count as a local host.");
 Console.WriteLine("PASS local tenant hosts are limited to loopback names");
+
+foreach (var (host, origin, allowLoopbackHttp, allowed) in new[]
+{
+    ("tenant-two.localhost:5080", "http://tenant-two.localhost:5080", true, true),
+    ("tenant-two.localhost:5080", "http://tenant-three.localhost:5080", true, false),
+    ("tenant-two.localhost:5080", "http://tenant-two.localhost:5080", false, false),
+    ("tenant.example.test", "http://tenant.example.test", true, false),
+    ("tenant.example.test", "https://tenant.example.test", true, true)
+})
+{
+    var request = new DefaultHttpContext().Request;
+    request.Scheme = "http";
+    request.Host = new HostString(host);
+    request.Headers.Origin = origin;
+    request.Headers["Sec-Fetch-Site"] = "same-origin";
+    request.Headers["X-Omny-CSRF"] = "1";
+    if (BrowserSessionEndpoints.IsSameOrigin(request, allowLoopbackHttp) != allowed)
+        throw new InvalidOperationException($"{origin} to {host} must {(allowed ? "" : "not ")}pass the same-origin check.");
+}
+Console.WriteLine("PASS plain HTTP writes need an allowed local host and its exact origin");

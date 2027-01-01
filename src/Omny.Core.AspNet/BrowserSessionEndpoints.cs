@@ -33,7 +33,7 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
         {
             var request = context.Request;
             if (request.Method is not ("GET" or "HEAD" or "OPTIONS")
-                && BrowserSessions.ReadCookie(request.Headers.Cookie) is not null && !IsSameOrigin(request))
+                && BrowserSessions.ReadCookie(request.Headers.Cookie) is not null && !IsSameOrigin(request, allowLoopbackHttp))
             {
                 context.Response.Headers.CacheControl = "no-store";
                 context.Response.StatusCode = 403;
@@ -167,19 +167,19 @@ public sealed class BrowserSessionEndpoints(ITenantDirectory tenants, ITenantOid
     private bool Prepare(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
-        if (IsSameOrigin(context.Request))
+        if (IsSameOrigin(context.Request, allowLoopbackHttp))
             return true;
         context.Response.StatusCode = 403;
         return false;
     }
 
-    private bool IsSameOrigin(HttpRequest request)
+    internal static bool IsSameOrigin(HttpRequest request, bool allowLoopbackHttp)
     {
         if (request.Headers[BrowserSessions.CsrfHeader] != "1"
             || request.Headers["Sec-Fetch-Site"] != "same-origin")
             return false;
         var scheme = allowLoopbackHttp && !request.IsHttps
-            && Uri.TryCreate("http://" + request.Host, UriKind.Absolute, out var local) && local.IsLoopback ? "http" : "https";
+            && Uri.TryCreate("http://" + request.Host, UriKind.Absolute, out var local) && BrowserOidcEndpoints.IsLocalHost(local) ? "http" : "https";
         return Uri.TryCreate(scheme + "://" + request.Host, UriKind.Absolute, out var destination)
             && request.Headers.Origin == destination.GetLeftPart(UriPartial.Authority);
     }
