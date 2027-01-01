@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
+using Omny.Core.Sql;
 using OpenTelemetry;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -36,11 +37,17 @@ public static class OmnyTracing
             .SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(rate)));
 
         var lambda = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AWS_LAMBDA_FUNCTION_NAME"));
-        if (lambda || Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT") is not null
-            || Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") is not null)
+        // Lambda exports each span as it ends, so a request with many statements would wait for many exports.
+        if (!lambda)
+            tracing.AddSource(SqlTracing.ActivitySourceName);
+        var tracesEndpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
+        if (lambda || Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT") is not null || tracesEndpoint is not null)
         {
             tracing.AddOtlpExporter(options =>
             {
+                // AddOtlpExporter reads only the variables shared by all signals.
+                if (tracesEndpoint is not null)
+                    options.Endpoint = new Uri(tracesEndpoint);
                 if (lambda)
                     options.ExportProcessorType = ExportProcessorType.Simple;
             });

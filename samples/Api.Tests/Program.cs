@@ -48,6 +48,35 @@ catch (ExpectedFailure)
 }
 Console.WriteLine("PASS atomic rollback");
 
+var statementSpans = new List<Activity>();
+using (var listener = new ActivityListener
+{
+    ShouldListenTo = candidate => candidate.Name == SqlTracing.ActivitySourceName,
+    Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+    ActivityStopped = statementSpans.Add
+})
+{
+    ActivitySource.AddActivityListener(listener);
+    async Task ReadAsync(params int[] values) => await sql.QueryAsync(tenant, new SqlStatement(
+        "SELECT value::bigint FROM unnest(@values) AS value", new SqlParameter("values", values)), row => row.GetInt64(0), default);
+    await ReadAsync(1);
+    Check(statementSpans.Count == 0, "A statement outside a trace started its own.");
+    using (var request = new Activity("request").SetIdFormat(ActivityIdFormat.W3C).Start())
+    {
+        await ReadAsync(40417, 2);
+        await ReadAsync(40417, 2);
+        await ReadAsync(2, 40417);
+        Check(statementSpans.Count == 3 && statementSpans.All(span => span.ParentSpanId == request.SpanId
+            && span.Kind == ActivityKind.Client && span.GetTagItem("db.response.returned_rows") is 2),
+            "Statements were not traced under their request.");
+    }
+    var hashes = statementSpans.Select(span => (string)span.GetTagItem("omny.db.parameters_hash")!).ToArray();
+    Check(hashes[0] == hashes[1] && hashes[1] != hashes[2], "The parameter hash does not identify repeated values.");
+    Check(!statementSpans.SelectMany(span => span.TagObjects).Any(tag => tag.Value?.ToString()?.Contains("40417") == true),
+        "A parameter value was exported.");
+}
+Console.WriteLine("PASS statement tracing");
+
 var typedTable = "omny_sql_reader_test_" + Guid.NewGuid().ToString("N");
 await sql.ExecuteAsync(tenant, new SqlStatement($"""
     CREATE TABLE {typedTable} (

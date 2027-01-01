@@ -76,6 +76,7 @@ public class SqlEvents(ITransactionalSql sql, IOutboxStatements statements)
                     ? context : default;
                 using var activity = DurableEvents.Tracing.StartActivity("outbox send", ActivityKind.Producer, parent);
                 activity?.SetTag("messaging.message.id", envelope.Id.ToString());
+                activity?.SetTag("omny.event.type", envelope.Type);
                 try
                 {
                     await transport.SendAsync(envelope, token);
@@ -124,6 +125,7 @@ public class SqlEvents(ITransactionalSql sql, IOutboxStatements statements)
                 ? context : default;
             using var activity = DurableEvents.Tracing.StartActivity("event handle", ActivityKind.Consumer, parent);
             activity?.SetTag("messaging.message.id", envelope.Id.ToString());
+            activity?.SetTag("omny.event.type", envelope.Type);
             await handlers(session).DispatchAsync(new(envelope, invocationId), token);
         }, cancellationToken);
     }

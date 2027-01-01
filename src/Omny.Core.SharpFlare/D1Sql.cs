@@ -11,6 +11,7 @@ public sealed class D1Sql(Func<Tenant, CfD1Database> databaseFor) : ISql
     public async ValueTask<int> ExecuteAsync(Tenant tenant, SqlStatement statement, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        using var activity = SqlTracing.Start("sqlite", statement);
         using var database = databaseFor(tenant);
         using var unbound = database.Prepare(statement.Text);
         using var bound = Bind(unbound, statement);
@@ -25,6 +26,7 @@ public sealed class D1Sql(Func<Tenant, CfD1Database> databaseFor) : ISql
         Func<ISqlRow, T> map, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        using var activity = SqlTracing.Start("sqlite", statement);
         using var database = databaseFor(tenant);
         using var unbound = database.Prepare(statement.Text);
         using var bound = Bind(unbound, statement);
@@ -33,6 +35,7 @@ public sealed class D1Sql(Func<Tenant, CfD1Database> databaseFor) : ISql
         var rows = new List<T>();
         foreach (var record in json.RootElement.EnumerateArray())
             rows.Add(map(new Row(record)));
+        activity.SetReturnedRows(rows.Count);
         return rows;
     }
 
