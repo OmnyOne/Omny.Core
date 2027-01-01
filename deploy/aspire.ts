@@ -7,6 +7,7 @@ import { uiCacheControl } from "./cache.ts";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
 import { addCognitoApplication, generateCognitoDomainPrefix } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
+import { addPublicDomain } from "./domain.ts";
 import { addEventDelivery, lambdaLogGroup } from "./events.ts";
 import { lambdaAlarms } from "./monitoring.ts";
 import { addFunctionUrl } from "./function-url.ts";
@@ -38,6 +39,7 @@ type DeploymentManifest = {
     EmailRegion?: string;
     AlertEmail?: string;
     Profile?: "standard" | "minimum-cost";
+    PublicDomain?: string;
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -131,7 +133,12 @@ const neonDatabase = manifest.DatabaseMode === "neon" ? new NeonDatabase(`${appN
     deleteProjectOnDestroy: true
 }, { protect: config.getBoolean("protectNeonProject") ?? true }) : undefined;
 const managedIdentity = manifest.IdentityMode === "managed";
-const publicDomain = config.get("publicDomain") ?? `${appName}.invalid`;
+// Emulators have no public DNS, so only the backend learns the domain there.
+const site = target === "aws" && manifest.PublicDomain
+    ? addPublicDomain(manifest.PublicDomain, `${appName}-domain`, { application: appName, managedBy: "omny-core-aspire", target }, region, provider)
+    : undefined;
+// Sign-in moves to the domain only once its certificate is issued, so a missing DNS record cannot break a running site.
+const publicDomain: pulumi.Input<string> = site?.domain ?? config.get("publicDomain") ?? `${appName}.invalid`;
 const configuredCognitoPrefix = manifest.CognitoDomainPrefix ?? config.get("cognitoDomainPrefix");
 const generatedCognitoPrefix = managedIdentity && !configuredCognitoPrefix
     ? aws.getCallerIdentityOutput({}, { provider }).accountId.apply(accountId =>
@@ -237,6 +244,7 @@ const cacheDisabled = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
 const distribution = new aws.cloudfront.Distribution(name("edge"), {
     enabled: true,
     comment: `${appName} application edge`,
+    ...(site ? { aliases: site.aliases } : {}),
     defaultRootObject: "index.html",
     origins,
     defaultCacheBehavior: {
@@ -260,7 +268,9 @@ const distribution = new aws.cloudfront.Distribution(name("edge"), {
         functionAssociations: [{ eventType: "viewer-request", functionArn: viewerFunction.arn }]
     })),
     restrictions: { geoRestriction: { restrictionType: "none" } },
-    viewerCertificate: { cloudfrontDefaultCertificate: true }
+    viewerCertificate: site
+        ? { acmCertificateArn: site.certificateArn, sslSupportMethod: "sni-only", minimumProtocolVersion: "TLSv1.2_2021" }
+        : { cloudfrontDefaultCertificate: true }
 }, { provider, ignoreChanges: providerDriftPaths });
 
 new aws.s3.BucketPolicy(name("ui-policy"), {
@@ -293,7 +303,9 @@ export const applicationName = appName;
 export const deploymentTarget = target;
 export const deploymentRegion = region;
 export const uiBucketName = s3Bucket.bucket;
-export const entrypoint = pulumi.interpolate`https://${distribution.domainName}`;
+export const entrypoint = site ? pulumi.interpolate`https://${site.domain}` : pulumi.interpolate`https://${distribution.domainName}`;
+/** The records that the domain's DNS provider needs, without a proxy in front of them. */
+export const dnsRecords = site?.records(distribution.domainName);
 export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.url]));
 export const backendNames = backendResources.map(item => item.function.name);
 export const neonProjectId = neonDatabase?.projectId;
@@ -345,13 +357,14 @@ function createBackend(backend: DeploymentBackend) {
             AWS_ENDPOINT_URL_SQS: "http://aws-local:4566"
         })
     };
+    if (manifest.PublicDomain) environment.OMNY_PUBLIC_DOMAIN = manifest.PublicDomain;
     if (cognito) {
         environment.OMNY_DEFAULT_OIDC_ISSUER = cognito.issuer;
         environment.OMNY_DEFAULT_OIDC_AUDIENCE = cognito.client.id;
         environment.OMNY_OIDC_CLIENT_ID = cognito.client.id;
-        environment.OMNY_OIDC_CALLBACK_URL = `https://${publicDomain}/auth/oidc/callback`;
+        environment.OMNY_OIDC_CALLBACK_URL = pulumi.interpolate`https://${publicDomain}/auth/oidc/callback`;
         environment.OMNY_OIDC_LOGIN_URL = cognito.loginUrl;
-        environment.OMNY_OIDC_LOGOUT_URL = `https://${publicDomain}/`;
+        environment.OMNY_OIDC_LOGOUT_URL = pulumi.interpolate`https://${publicDomain}/auth/oidc/signed-out`;
         if (bootstrapToken) environment.OMNY_INITIAL_TENANT_BOOTSTRAP_TOKEN = bootstrapToken;
     }
     if (managedDatabase) {

@@ -32,7 +32,7 @@ test("app-scoped Cognito provisions a PKCE public client for the public callback
             assert.deepEqual(client.inputs.allowedOauthFlows, ["code"]);
             assert.deepEqual(client.inputs.allowedOauthScopes, ["email", "openid", "profile"]);
             assert.deepEqual(client.inputs.callbackUrls, ["https://book.example.test/auth/oidc/callback"]);
-            assert.deepEqual(client.inputs.logoutUrls, ["https://book.example.test/"]);
+            assert.deepEqual(client.inputs.logoutUrls, ["https://book.example.test/", "https://book.example.test/auth/oidc/signed-out"]);
             assert.equal(domain.inputs.domain, "core-sample-dev");
             assert.equal(pool.inputs.name, "core-sample-dev-login");
             assert.equal(client.inputs.name, "core-sample-dev-browser");

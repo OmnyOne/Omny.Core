@@ -59,7 +59,8 @@ export function addCognitoApplication(publicDomain: pulumi.Input<string>, domain
         allowedOauthFlows: ["code"],
         allowedOauthScopes: ["email", "openid", "profile"],
         callbackUrls: [pulumi.interpolate`https://${publicDomain}/auth/oidc/callback`],
-        logoutUrls: [pulumi.interpolate`https://${publicDomain}/`],
+        // Tenant hosts share these. The second sends each person back to the host they signed out of.
+        logoutUrls: [pulumi.interpolate`https://${publicDomain}/`, pulumi.interpolate`https://${publicDomain}/auth/oidc/signed-out`],
         supportedIdentityProviders: ["COGNITO"]
     }, { provider });
     const domain = new aws.cognito.UserPoolDomain(name("login-domain"), {

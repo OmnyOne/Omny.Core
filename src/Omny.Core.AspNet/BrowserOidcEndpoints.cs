@@ -19,6 +19,9 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
 {
     public const string StateCookieName = "__Host-omny_oidc_state";
     public const string RefreshCookieName = "__Secure-omny_oidc_refresh";
+    public const string SignedOutCookieName = "__Secure-omny_oidc_signed_out";
+    /// <summary>Use this path for a logout URL that several tenant hosts share. It sends each person back to their own host.</summary>
+    public const string SignedOutPath = "/auth/oidc/signed-out";
     private static readonly TimeSpan StateLifetime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan RefreshCookieLifetime = TimeSpan.FromDays(30);
     private readonly HttpClient http = clients.CreateClient("omny-oidc");
@@ -29,6 +32,7 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
         routes.MapGet("/auth/oidc/login", (RequestDelegate)Start);
         routes.MapGet("/auth/oidc/callback", (RequestDelegate)Callback);
         routes.MapGet("/auth/oidc/logout", (RequestDelegate)Logout);
+        routes.MapGet(SignedOutPath, (RequestDelegate)SignedOut);
     }
 
     internal static bool TryReadRefreshCookie(string? cookies, out string session, out string refreshToken)
@@ -115,6 +119,7 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
         if (resolved is null || !ValidCallback(resolved.Value.Configuration.CallbackUrl))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsync("No sign-in is set up for this address.", context.RequestAborted);
             return;
         }
         var (tenant, configuration) = resolved.Value;
@@ -125,7 +130,7 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
             return;
         }
 
-        var state = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        var state = CreateState(context.Request.Host.Host, configuration.CallbackUrl!);
         var verifier = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var returnUrl = SafeReturnUrl(context.Request.Query["returnUrl"].ToString());
         var transaction = new OidcTransaction(state, verifier, returnUrl);
@@ -154,6 +159,14 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
     private async Task Callback(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
+        // A provider accepts only the callback URLs it was given, so tenant hosts can share one. The host that started
+        // the sign-in is in the state. Only it has the state cookie and the verifier, so nothing here can use the code.
+        if (StateHost(context.Request.Query["state"].ToString()) is { } startedOn
+            && startedOn != TenantDirectory.Normalize(context.Request.Host.Host))
+        {
+            await RelayAsync(context, startedOn);
+            return;
+        }
         var encodedTransaction = context.Request.Cookies[StateCookieName];
         context.Response.Cookies.Delete(StateCookieName, new CookieOptions
         {
@@ -241,6 +254,10 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
             HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true
         });
         ClearRefreshCookie(context);
+        var signedOut = new Uri(logoutUrl);
+        var host = TenantDirectory.Normalize(context.Request.Host.Host);
+        if (signedOut.AbsolutePath == SignedOutPath && host.EndsWith("." + signedOut.IdnHost, StringComparison.Ordinal))
+            context.Response.Cookies.Append(SignedOutCookieName, host, SignedOutCookieOptions(signedOut.IdnHost));
         var logoutEndpoint = new Uri(new Uri(loginUrl.TrimEnd('/') + "/"), "logout");
         context.Response.Redirect(WithQuery(logoutEndpoint, new Dictionary<string, string>
         {
@@ -249,10 +266,65 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
         }).AbsoluteUri);
     }
 
-    private async ValueTask<(Tenant Tenant, TenantOidc Configuration)?> FindTenantConfigurationAsync(HttpContext context,
+    private async Task RelayAsync(HttpContext context, string host)
+    {
+        if (await FindTenantConfigurationAsync(host, context.RequestAborted) is not { Configuration.CallbackUrl: { } callback }
+            || !ValidCallback(callback))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+        context.Response.Redirect(new UriBuilder(callback)
+        {
+            Host = host, Query = context.Request.QueryString.Value
+        }.Uri.AbsoluteUri);
+    }
+
+    private async Task SignedOut(HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var current = TenantDirectory.Normalize(context.Request.Host.Host);
+        var host = context.Request.Cookies[SignedOutCookieName];
+        if (host is not null)
+            context.Response.Cookies.Delete(SignedOutCookieName, SignedOutCookieOptions(current));
+        // Any subdomain can write this cookie, so return only to a host that belongs to a tenant.
+        context.Response.Redirect(host is not null && host.EndsWith("." + current, StringComparison.Ordinal)
+            && await FindTenantConfigurationAsync(host, context.RequestAborted) is { Configuration.LogoutUrl: { } logoutUrl }
+            && ValidCallback(logoutUrl)
+                ? new UriBuilder(logoutUrl) { Host = host, Path = "/", Query = "" }.Uri.AbsoluteUri
+                : "/");
+    }
+
+    /// <summary>Adds the tenant's host to the state when the provider will return to another one.</summary>
+    internal static string CreateState(string host, string callback)
+    {
+        var random = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        host = TenantDirectory.Normalize(host);
+        return host == new Uri(callback).IdnHost ? random : random + "." + Base64UrlEncode(Encoding.ASCII.GetBytes(host));
+    }
+
+    internal static string? StateHost(string state)
+    {
+        var separator = state.IndexOf('.');
+        if (separator < 0) return null;
+        try
+        {
+            var host = Encoding.ASCII.GetString(Base64UrlDecode(state[(separator + 1)..]));
+            return Uri.CheckHostName(host) == UriHostNameType.Dns ? TenantDirectory.Normalize(host) : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    private ValueTask<(Tenant Tenant, TenantOidc Configuration)?> FindTenantConfigurationAsync(HttpContext context,
+        CancellationToken cancellationToken) => FindTenantConfigurationAsync(context.Request.Host.Host, cancellationToken);
+
+    private async ValueTask<(Tenant Tenant, TenantOidc Configuration)?> FindTenantConfigurationAsync(string host,
         CancellationToken cancellationToken)
     {
-        var tenant = await tenants.FindAsync(context.Request.Host.Host, cancellationToken);
+        var tenant = await tenants.FindAsync(host, cancellationToken);
         if (tenant is null || await oidc.FindAsync(tenant, cancellationToken) is not { } configuration)
             return null;
         return (tenant, configuration);
@@ -354,6 +426,12 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
 
     private static byte[] Base64UrlDecode(string value) =>
         Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4));
+
+    private static CookieOptions SignedOutCookieOptions(string domain) => new()
+    {
+        HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Domain = domain, Path = SignedOutPath,
+        MaxAge = StateLifetime, IsEssential = true
+    };
 
     private static CookieOptions SessionCookieOptions() => new()
     {

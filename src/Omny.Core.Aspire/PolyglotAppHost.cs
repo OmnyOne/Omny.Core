@@ -94,6 +94,11 @@ public sealed class OmnyDeploymentDefinition
     public OmnyDeploymentDatabaseMode? DatabaseMode { get; init; }
     public OmnyDeploymentIdentityMode IdentityMode { get; init; } = OmnyDeploymentIdentityMode.External;
     public string? CognitoDomainPrefix { get; init; }
+    /// <summary>
+    /// The application's own domain, such as "app.example.com". It also serves every direct subdomain, so each tenant can
+    /// have one. Leave it empty to use the distribution's address.
+    /// </summary>
+    public string? PublicDomain { get; init; }
     public string Region { get; init; } = "ca-central-1";
     public string ApplicationRoot { get; init; } = "";
     public string CoreRoot { get; init; } = "";
