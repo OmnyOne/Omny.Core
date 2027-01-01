@@ -25,6 +25,10 @@
   <Project Path="Omny.Core.Csv/Omny.Core.Csv.csproj" />
   <Project Path="../tests/Omny.Core.Csv.Tests/Omny.Core.Csv.Tests.csproj" />
   <Project Path="Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
+  <Project Path="Omny.Core.Forms/Omny.Core.Forms.csproj" />
+  <Project Path="Omny.Core.Forms.Web/Omny.Core.Forms.Web.csproj" />
+  <Project Path="Omny.Core.Forms.Blazor/Omny.Core.Forms.Blazor.csproj" />
+  <Project Path="../tests/Omny.Core.Forms.Tests/Omny.Core.Forms.Tests.csproj" />
   <Project Path="Omny.Core.Generators/Omny.Core.Generators.csproj" />
   <Project Path="Omny.Core.Postgres/Omny.Core.Postgres.csproj" />
   <Project Path="Omny.Core.Sql.Abstractions/Omny.Core.Sql.Abstractions.csproj" />
@@ -37,5 +41,7 @@
     <Project Path="../samples/AppHost/Omny.Sample.AppHost.csproj" />
     <Project Path="../samples/QueryCompiler/Omny.Sample.QueryCompiler.csproj" />
     <Project Path="../samples/Blazor/Omny.Sample.Blazor.csproj" />
+    <Project Path="../samples/Forms/Blazor/Omny.Sample.Forms.Blazor.csproj" />
+    <Project Path="../samples/Forms/CSharp/Omny.Sample.Forms.Host.csproj" />
   </Folder>
 </Solution>

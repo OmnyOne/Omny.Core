@@ -74,6 +74,7 @@ Use `aspire do <application>-deployment-preview --apphost <path>` to preview, `a
 - [Architecture handoff: purpose, code structure, integrations, runtime contracts, roadmap, and open questions](docs/architecture-and-roadmap.md)
 - [Source integration and CI access](docs/integration.md)
 - [Platform design, contracts, and open decisions](docs/platform.md)
+- [Forms: versioned forms with C# and TypeScript backends and React and Blazor components](docs/forms.md)
 - [SQL naming conventions](docs/sql-schema.md)
 - [Shared browser sessions and OpenAPI](docs/auth-and-openapi.md)
 - [Pulumi deployment and artifact setup](docs/deployment.md)

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Omny.Core.AspNet/Omny.Core.AspNet.csproj" />
+    <ProjectReference Include="../../../src/Omny.Core.Forms.Web/Omny.Core.Forms.Web.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,76 @@
+@if (Condition?.All is not null || Condition?.Any is not null)
+{
+    @* Groups can be set by the application; the editor shows them without changing them. *@
+    <p class="omny-help">This field uses a combined condition.</p>
+}
+else if (inputs.Count > 0 || Condition is not null)
+{
+    <label for="@($"{Id}-when")">Enable this field</label>
+    <select id="@($"{Id}-when")" value="@(Condition?.Field ?? "")"
+            @onchange="args => Changed.InvokeAsync(args.Value is string { Length: > 0 } field ? FormCondition.Answered(field) : null)">
+        <option value="">Always</option>
+        @foreach (var field in inputs)
+        {
+            <option @key="field.Id" value="@field.Id">When: @(field.Label == "" ? FieldNames.For(field.Type) : field.Label)</option>
+        }
+    </select>
+    @if (Source is { } source)
+    {
+        <label for="@($"{Id}-op")">Condition</label>
+        <select id="@($"{Id}-op")" value="@Choice" @onchange="ChangeOperator">
+            @if (source.Type == FormFieldTypes.Checkbox)
+            {
+                <option value="answered">is checked</option>
+                <option value="false">is not checked</option>
+            }
+            else
+            {
+                <option value="answered">is answered</option>
+                <option value="equals">is</option>
+                <option value="notEquals">is not</option>
+            }
+        </select>
+        @if (source.Type != FormFieldTypes.Checkbox && Condition!.Op != "answered")
+        {
+            <label for="@($"{Id}-value")">Value</label>
+            @if (source.Options is { } options)
+            {
+                <select id="@($"{Id}-value")" value="@(Condition.Value?.Text ?? "")" @onchange="ChangeValue">
+                    <option value="">Choose…</option>
+                    @foreach (var option in options)
+                    {
+                        <option @key="option.Value" value="@option.Value">@option.Label</option>
+                    }
+                </select>
+            }
+            else
+            {
+                <input id="@($"{Id}-value")" type="text" value="@(Condition.Value?.Text ?? "")" @oninput="ChangeValue" />
+            }
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter, EditorRequired] public IEnumerable<FormField> Earlier { get; set; } = [];
+    [Parameter] public FormCondition? Condition { get; set; }
+    [Parameter] public EventCallback<FormCondition?> Changed { get; set; }
+
+    private List<FormField> inputs = [];
+    private FormField? Source => inputs.Find(input => input.Id == Condition?.Field);
+    private string? Choice => Source?.Type == FormFieldTypes.Checkbox && Condition?.Op == "equals"
+        ? (Condition.Value?.Checked == true ? "answered" : "false") : Condition?.Op;
+
+    protected override void OnParametersSet() => inputs = [.. Earlier.Where(field => field.Type != FormFieldTypes.Content)];
+
+    private Task ChangeOperator(ChangeEventArgs args)
+    {
+        var (source, op) = (Source!, args.Value as string ?? "answered");
+        return Changed.InvokeAsync(op == "answered" ? FormCondition.Answered(source.Id)
+            : source.Type == FormFieldTypes.Checkbox ? FormCondition.Equal(source.Id, false)
+            : new FormCondition { Field = source.Id, Op = op, Value = Condition?.Value ?? "" });
+    }
+
+    private Task ChangeValue(ChangeEventArgs args) => Changed.InvokeAsync(Condition! with { Value = args.Value as string ?? "" });
+}
