@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Amazon.CognitoIdentityProvider;
 using Amazon.Lambda.AspNetCoreServer.Hosting;
 using Amazon.Lambda.Serialization.SystemTextJson;
 using Amazon.SQS;
@@ -25,6 +26,7 @@ using Omny.Core.Sql;
 using Omny.Core.Sql.Dapper;
 using Omny.Core.Telemetry;
 using Omny.Core.Tenancy;
+using Omny.Core.Tenancy.Cognito;
 using Omny.Core.Web;
 
 namespace Omny.Core.AspNet;
@@ -118,7 +120,8 @@ public static class OmnyAspNetCore
             authenticateBearer: provider.GetRequiredService<ITenantDirectory>().AuthenticateTenantIdentity(
                 provider.GetRequiredService<ITenantOidcProvider>(), allowLoopback,
                 provider.GetRequiredService<IHttpClientFactory>().CreateClient("omny-oidc")),
-            clients: provider.GetRequiredService<IHttpClientFactory>(), allowLoopbackHttp: allowLoopback));
+            clients: provider.GetRequiredService<IHttpClientFactory>(), allowLoopbackHttp: allowLoopback,
+            requireVerifiedEmail: options.RequireVerifiedEmail));
         services.TryAddSingleton(provider =>
         {
             var tenants = provider.GetRequiredService<ITenantDirectory>();
@@ -130,6 +133,9 @@ public static class OmnyAspNetCore
         services.TryAddSingleton<IEmailSender>(_ => config[SesEmailSender.FromVariable] is { Length: > 0 } from
             ? SesEmailSender.Create(from, config[SesEmailSender.RegionVariable])
             : aws ? new UnconfiguredEmailSender() : new CapturedEmailSender());
+        services.TryAddSingleton<ISignInAccounts>(provider => config[CognitoSignInAccounts.UserPoolVariable] is { Length: > 0 } pool
+            ? new CognitoSignInAccounts(new AmazonCognitoIdentityProviderClient(), pool, provider.GetRequiredService<ITenantOidcProvider>())
+            : new UnmanagedSignInAccounts());
         services.TryAddSingleton<PostgresEvents>();
         services.TryAddSingleton<OmnyEventHandlers>(_ => (_, _) =>
             throw new InvalidOperationException("Register OmnyEventHandlers to consume local events."));

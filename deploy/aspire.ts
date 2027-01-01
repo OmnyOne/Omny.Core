@@ -5,7 +5,7 @@ import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import { uiCacheControl } from "./cache.ts";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
-import { addCognitoApplication, generateCognitoDomainPrefix } from "./cognito.ts";
+import { addCognitoApplication, generateCognitoDomainPrefix, socialProviders, type LoginTheme } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
 import { checkCloudflareNames } from "./cloudflare-dns.ts";
 import { addPublicDomain } from "./domain.ts";
@@ -42,6 +42,9 @@ type DeploymentManifest = {
     Profile?: "standard" | "minimum-cost";
     PublicDomain?: string;
     Dns?: "manual" | "cloudflare";
+    DisplayName?: string;
+    SignUp?: "open" | "invitation";
+    LoginTheme?: LoginTheme;
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -152,7 +155,10 @@ const generatedCognitoPrefix = managedIdentity && !configuredCognitoPrefix
         generateCognitoDomainPrefix(appName, stackName, accountId))
     : undefined;
 const cognito = managedIdentity
-    ? addCognitoApplication(publicDomain, configuredCognitoPrefix ?? generatedCognitoPrefix!, stackName, appName, provider)
+    ? addCognitoApplication(publicDomain, configuredCognitoPrefix ?? generatedCognitoPrefix!, stackName, appName, provider, {
+        displayName: manifest.DisplayName, signUp: manifest.SignUp, emailFrom: manifest.EmailFrom, emailRegion: manifest.EmailRegion,
+        theme: manifest.LoginTheme, social: socialProviders(process.env)
+    })
     : undefined;
 const bootstrapToken = managedIdentity ? config.getSecret("bootstrapToken") : undefined;
 
@@ -372,6 +378,8 @@ function createBackend(backend: DeploymentBackend) {
         environment.OMNY_OIDC_CALLBACK_URL = pulumi.interpolate`https://${publicDomain}/auth/oidc/callback`;
         environment.OMNY_OIDC_LOGIN_URL = cognito.loginUrl;
         environment.OMNY_OIDC_LOGOUT_URL = pulumi.interpolate`https://${publicDomain}/auth/oidc/signed-out`;
+        // The application adds invited people to this pool. They sign in with a code, so email has to work.
+        if (manifest.EmailFrom) environment.OMNY_USER_POOL_ID = cognito.pool.id;
         if (bootstrapToken) environment.OMNY_INITIAL_TENANT_BOOTSTRAP_TOKEN = bootstrapToken;
     }
     if (managedDatabase) {
@@ -399,12 +407,16 @@ function createBackend(backend: DeploymentBackend) {
     const layers = collectorLayer ? [collectorLayer] : [];
     const emailPolicy = manifest.EmailFrom && target === "aws" ? sendEmailPolicy(manifest.EmailFrom) : undefined;
     if (emailPolicy) new aws.iam.RolePolicy(name(`${safe}-email`), { role: role.id, policy: emailPolicy }, { provider });
+    const accountsPolicy = cognito && manifest.EmailFrom ? pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+        Effect: "Allow", Action: "cognito-idp:AdminCreateUser", Resource: cognito.pool.arn
+    }] }) : undefined;
+    if (accountsPolicy) new aws.iam.RolePolicy(name(`${safe}-accounts`), { role: role.id, policy: accountsPolicy }, { provider });
     const logs = target === "aws" ? lambdaLogGroup(safe, `${appName}-`, { provider }) : undefined;
     // The event functions reuse this backend's archive and settings. OMNY_EVENT_CONSUMER selects their role.
     const events = manifest.EventBackend === backend.Name ? addEventDelivery({
         apiRole: role, artifact: code, variables: environment, layers, architecture, memoryMb: 512,
         vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
-        handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws",
+        handlerPolicies: { ...(emailPolicy ? { email: emailPolicy } : {}), ...(accountsPolicy ? { accounts: accountsPolicy } : {}) }, operations: target === "aws",
         alarmActions, detailedAlarms: !minimumCost
     }) : undefined;
     if (logs) events?.subscribeRecovery(safe, logs);

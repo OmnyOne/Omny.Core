@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Omny.Core.Email.Ses/Omny.Core.Email.Ses.csproj" />
+    <ProjectReference Include="../../src/Omny.Core.Tenancy.Cognito/Omny.Core.Tenancy.Cognito.csproj" />
   </ItemGroup>
 </Project>

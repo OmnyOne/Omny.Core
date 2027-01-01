@@ -15,6 +15,11 @@ public sealed class OmnyAspNetCoreOptions
     public string? RequiredPlatformMigration { get; set; }
     public string? ReadinessSql { get; set; }
     public bool? EnableOpenApi { get; set; }
+    /// <summary>
+    /// Refuse browser sign-in unless the identity provider says that the person's email address is verified. Every tenant's
+    /// provider then has to send the <c>email_verified</c> claim in its ID token.
+    /// </summary>
+    public bool RequireVerifiedEmail { get; set; }
 }
 
 public delegate DurableEventHandlers OmnyEventHandlers(IServiceProvider services, ISql transaction);

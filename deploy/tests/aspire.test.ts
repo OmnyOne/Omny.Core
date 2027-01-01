@@ -40,7 +40,9 @@ test("a deployment with its own domain serves, certifies, and signs in there", a
             Routes: [{ Origin: "api", Pattern: "/api/*", Frontend: false }, { Origin: "api", Pattern: "/auth/*", Frontend: false },
                 { Origin: "web", Pattern: "/**", Frontend: true }],
             BackendMemoryMb: 512, BackendTimeoutSeconds: 30, Environment: {}, EnvironmentReferences: {}, DatabaseMode: "none",
-            DatabaseName: "", DatabaseScripts: [], IdentityMode: "managed", Profile: "minimum-cost", PublicDomain: "app.example.test", Dns: "cloudflare"
+            DatabaseName: "", DatabaseScripts: [], IdentityMode: "managed", Profile: "minimum-cost", PublicDomain: "app.example.test", Dns: "cloudflare",
+            EmailFrom: "hello@example.test", DisplayName: "Sample", SignUp: "invitation",
+            LoginTheme: { Page: "#ffffff", Button: "#000000", ButtonText: "#ffffff", Link: "#000000" }
         }));
         Object.assign(process.env, { CLOUDFLARE_API_TOKEN: "test-token", CLOUDFLARE_ZONE_ID: "zone" });
         const { entrypoint, dnsRecords } = await import("../aspire.ts");
@@ -67,6 +69,9 @@ test("a deployment with its own domain serves, certifies, and signs in there", a
         // The environment holds secrets, so the mock receives it wrapped.
         const environment = resources.get("aws:lambda/function:Function")!.environment;
         const { variables } = environment.value ?? environment;
+        assert.equal(variables.OMNY_USER_POOL_ID, "sample-login-pool-id");
+        assert.equal(resources.get("aws:cognito/userPool:UserPool")!.adminCreateUserConfig.allowAdminCreateUserOnly, true);
+        assert.ok(resources.has("aws:cognito/managedLoginBranding:ManagedLoginBranding"));
         assert.equal(variables.OMNY_PUBLIC_DOMAIN, "app.example.test");
         assert.equal(variables.OMNY_OIDC_CALLBACK_URL, "https://app.example.test/auth/oidc/callback");
         assert.equal(variables.OMNY_OIDC_LOGOUT_URL, "https://app.example.test/auth/oidc/signed-out");

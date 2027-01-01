@@ -71,7 +71,11 @@ var builder = WebApplication.CreateSlimBuilder();
 builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 await using var app = builder.Build();
-new BrowserOidcEndpoints(directory, new SharedOidc(), null!, (_, _) => throw new InvalidOperationException(), new Clients()).Map(app);
+var provider = new ProviderStub();
+var sessionStore = new SessionCounter();
+new BrowserOidcEndpoints(directory, new SharedOidc(), new BrowserSessions(sessionStore), (request, _) =>
+    ValueTask.FromResult<ApiTenantIdentity?>(new(hosted, new("https://login.example.test", "person"))), new Clients(provider),
+    requireVerifiedEmail: true).Map(app);
 await app.StartAsync();
 using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = new Uri(app.Urls.Single()) };
 const string callback = "https://app.example.test/auth/oidc/callback";
@@ -106,6 +110,52 @@ foreach (var (cookie, location) in new[]
         cookie is null ? null : $"{BrowserOidcEndpoints.SignedOutCookieName}={cookie}"), HttpStatusCode.Redirect, location);
 Console.WriteLine("PASS a shared logout URL returns only to a known tenant host under its domain");
 
+foreach (var (claims, signsIn) in new[]
+{
+    ("""{"iss":"https://login.example.test","aud":"client","sub":"person","email":"a@example.test","email_verified":true}""", true),
+    ("""{"iss":"https://login.example.test","aud":["other","client"],"sub":"person","email":"a@example.test","email_verified":"true"}""", true),
+    ("""{"iss":"https://login.example.test","aud":"client","sub":"person","email":"a@example.test","email_verified":false}""", false),
+    ("""{"iss":"https://login.example.test","aud":"client","sub":"person","email":"a@example.test"}""", false),
+    ("""{"iss":"https://login.example.test","aud":"client","sub":"person","email_verified":true}""", false),
+    ("""{"iss":"https://login.example.test","aud":"client","sub":"other","email":"a@example.test","email_verified":true}""", false),
+    ("""{"iss":"https://login.example.test","aud":"other","sub":"person","email":"a@example.test","email_verified":true}""", false),
+    ("""{"iss":"https://other.example.test","aud":"client","sub":"person","email":"a@example.test","email_verified":true}""", false),
+    ("[]", false), (null, false)
+})
+{
+    provider.IdTokenClaims = claims;
+    var sessionsBefore = sessionStore.Created;
+    var (state, cookie) = await StartSignInAsync();
+    var result = await GetAsync("north.app.example.test", $"/auth/oidc/callback?code=a&state={state}", cookie);
+    Expect(result, signsIn ? HttpStatusCode.Redirect : HttpStatusCode.Forbidden, signsIn ? "/bookings" : null);
+    if (sessionStore.Created != sessionsBefore + (signsIn ? 1 : 0) || !signsIn && result.Headers.Contains("Set-Cookie")
+        && result.Headers.GetValues("Set-Cookie").Any(value => value.StartsWith(BrowserSessions.CookieName, StringComparison.Ordinal)))
+        throw new InvalidOperationException($"Only a verified email may get a session: {claims}");
+}
+Console.WriteLine("PASS sign-in needs an ID token for this client and person with a verified email");
+
+var (firstState, firstCookie) = await StartSignInAsync();
+const string linked = "&error=invalid_request&error_description=Already+found+an+entry+for+username+google_1";
+var retried = await GetAsync("north.app.example.test", $"/auth/oidc/callback?state={firstState}{linked}", firstCookie);
+if (retried.StatusCode != HttpStatusCode.Redirect || retried.Headers.Location!.Host != "login.example.test")
+    throw new InvalidOperationException("The first sign-in after linking must start again.");
+var (secondState, secondCookie) = ReadSignIn(retried);
+Expect(await GetAsync("north.app.example.test", $"/auth/oidc/callback?state={secondState}{linked}", secondCookie), HttpStatusCode.Forbidden, null);
+
+var (refusedState, refusedCookie) = await StartSignInAsync();
+var refused = await GetAsync("north.app.example.test", $"/auth/oidc/callback?state={refusedState}&error=invalid_request"
+    + "&error_description=PreSignUp+failed+with+error+By+%3Cb%3Einvitation%3C%2Fb%3E.+", refusedCookie);
+if (!(await refused.Content.ReadAsStringAsync()).Contains("<p>By &lt;b&gt;invitation&lt;/b&gt;.</p>", StringComparison.Ordinal))
+    throw new InvalidOperationException("A refused sign-up must say why, without letting the text add markup.");
+Console.WriteLine("PASS a linked account retries once, and a refused sign-up says why");
+
+async Task<(string State, string Cookie)> StartSignInAsync() =>
+    ReadSignIn(await GetAsync("north.app.example.test", "/auth/oidc/login?returnUrl=/bookings"));
+
+static (string State, string Cookie) ReadSignIn(HttpResponseMessage response) =>
+    (Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(response.Headers.Location!.Query)["state"].ToString(),
+        response.Headers.GetValues("Set-Cookie").Last(value => value.StartsWith(BrowserOidcEndpoints.StateCookieName, StringComparison.Ordinal)).Split(';')[0]);
+
 async Task<HttpResponseMessage> GetAsync(string host, string path, string? cookie = null)
 {
     using var request = new HttpRequestMessage(System.Net.Http.HttpMethod.Get, path);
@@ -128,7 +178,41 @@ sealed class SharedOidc : ITenantOidcProvider
             "https://login.example.test", "https://app.example.test" + BrowserOidcEndpoints.SignedOutPath));
 }
 
-sealed class Clients : IHttpClientFactory
+sealed class Clients(HttpMessageHandler handler) : IHttpClientFactory
 {
-    public HttpClient CreateClient(string name) => new();
+    public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+}
+
+sealed class ProviderStub : HttpMessageHandler
+{
+    public string? IdTokenClaims { get; set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(request.RequestUri!.AbsolutePath switch
+            {
+                "/.well-known/openid-configuration" => """
+                    {"issuer":"https://login.example.test","authorization_endpoint":"https://login.example.test/authorize",
+                     "token_endpoint":"https://login.example.test/token","jwks_uri":"https://login.example.test/keys"}
+                    """,
+                "/keys" => """{"keys":[]}""",
+                _ when IdTokenClaims is null => """{"access_token":"access"}""",
+                _ => $$"""{"access_token":"access","id_token":"e30.{{Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(System.Text.Encoding.UTF8.GetBytes(IdTokenClaims))}}.signature"}"""
+            })
+        });
+}
+
+sealed class SessionCounter : IBrowserSessionStore
+{
+    public int Created { get; private set; }
+    public ValueTask CreateAsync(SessionScope scope, string hash, TenantSubject subject, CancellationToken cancellationToken)
+    {
+        Created++;
+        return ValueTask.CompletedTask;
+    }
+    public ValueTask<TenantSubject?> FindAsync(SessionScope scope, string hash, CancellationToken cancellationToken) => ValueTask.FromResult<TenantSubject?>(null);
+    public ValueTask<bool> RotateAsync(SessionScope scope, string hash, string nextHash, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+    public ValueTask RemoveAsync(SessionScope scope, string hash, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+    public ValueTask<long> RevokeAsync(SessionScope scope, TenantSubject subject, CancellationToken cancellationToken) => ValueTask.FromResult(0L);
 }

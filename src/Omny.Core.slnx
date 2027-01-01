@@ -30,6 +30,7 @@
   <Project Path="Omny.Core.Sql.Dapper/Omny.Core.Sql.Dapper.csproj" />
   <Project Path="Omny.Core.Telemetry/Omny.Core.Telemetry.csproj" />
   <Project Path="Omny.Core.Tenancy/Omny.Core.Tenancy.csproj" />
+  <Project Path="Omny.Core.Tenancy.Cognito/Omny.Core.Tenancy.Cognito.csproj" />
   <Folder Name="/Samples/">
     <Project Path="../samples/Api/Omny.Sample.Api.csproj" />
     <Project Path="../samples/ApiHost/Omny.Sample.ApiHost.csproj" />

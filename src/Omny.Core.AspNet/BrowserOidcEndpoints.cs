@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,13 +16,14 @@ namespace Omny.Core.AspNet;
 
 public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITenantOidcProvider oidc,
     BrowserSessions sessions, ApiTenantAuthentication authenticateBearer, IHttpClientFactory clients,
-    bool allowLoopbackHttp = false)
+    bool allowLoopbackHttp = false, bool requireVerifiedEmail = false)
 {
     public const string StateCookieName = "__Host-omny_oidc_state";
     public const string RefreshCookieName = "__Secure-omny_oidc_refresh";
     public const string SignedOutCookieName = "__Secure-omny_oidc_signed_out";
     /// <summary>Use this path for a logout URL that several tenant hosts share. It sends each person back to their own host.</summary>
     public const string SignedOutPath = "/auth/oidc/signed-out";
+    private const string RefusedSignUp = "PreSignUp failed with error ";
     private static readonly TimeSpan StateLifetime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan RefreshCookieLifetime = TimeSpan.FromDays(30);
     private readonly HttpClient http = clients.CreateClient("omny-oidc");
@@ -112,7 +114,10 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
         response.EnsureSuccessStatusCode();
     }
 
-    private async Task Start(HttpContext context)
+    private Task Start(HttpContext context) =>
+        StartAsync(context, SafeReturnUrl(context.Request.Query["returnUrl"].ToString()), isRetry: false);
+
+    private async Task StartAsync(HttpContext context, string returnUrl, bool isRetry)
     {
         context.Response.Headers.CacheControl = "no-store";
         var resolved = await FindTenantConfigurationAsync(context, context.RequestAborted);
@@ -132,8 +137,7 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
 
         var state = CreateState(context.Request.Host.Host, configuration.CallbackUrl!);
         var verifier = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        var returnUrl = SafeReturnUrl(context.Request.Query["returnUrl"].ToString());
-        var transaction = new OidcTransaction(state, verifier, returnUrl);
+        var transaction = new OidcTransaction(state, verifier, returnUrl, isRetry);
         context.Response.Cookies.Append(StateCookieName, Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(
             transaction, BrowserOidcJson.Default.OidcTransaction)),
             new CookieOptions
@@ -174,10 +178,21 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
         });
         if (string.IsNullOrWhiteSpace(encodedTransaction) ||
             !TryDecodeTransaction(encodedTransaction, out var transaction) ||
-            !FixedEquals(transaction.State, context.Request.Query["state"].ToString()) ||
-            string.IsNullOrWhiteSpace(context.Request.Query["code"]))
+            !FixedEquals(transaction.State, context.Request.Query["state"].ToString()))
         {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await ProblemAsync(context, StatusCodes.Status400BadRequest, "This sign-in has expired.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(context.Request.Query["code"]))
+        {
+            var description = context.Request.Query["error_description"].ToString();
+            // Cognito reports this once, after it adds Google or Apple to an account that exists. The next try works.
+            if (!transaction.IsRetry && description.Contains("Already found an entry for username", StringComparison.Ordinal))
+                await StartAsync(context, transaction.ReturnUrl, isRetry: true);
+            else
+                await ProblemAsync(context, StatusCodes.Status403Forbidden,
+                    description.StartsWith(RefusedSignUp, StringComparison.Ordinal)
+                        ? description[RefusedSignUp.Length..].TrimEnd('.', ' ') + "." : "Sign-in did not finish.");
             return;
         }
         var resolved = await FindTenantConfigurationAsync(context, context.RequestAborted);
@@ -212,6 +227,11 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
+        if (requireVerifiedEmail && !HasVerifiedEmail(response.IdToken, document.Issuer, ClientId(configuration), identity.Subject.Subject))
+        {
+            await ProblemAsync(context, StatusCodes.Status403Forbidden, "Confirm your email address first, and then sign in again.");
+            return;
+        }
 
         var scope = new SessionScope(tenant.Id, TenantDirectory.Normalize(context.Request.Host.Host));
         if (BrowserSessions.ReadCookie(context.Request.Headers.Cookie) is { } old)
@@ -223,6 +243,42 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
         else
             ClearRefreshCookie(context);
         context.Response.Redirect(transaction.ReturnUrl);
+    }
+
+    // The token comes straight from the provider over TLS, so OpenID Connect lets these checks replace its signature.
+    internal static bool HasVerifiedEmail(string? idToken, string issuer, string clientId, string subject)
+    {
+        if (idToken?.Split('.') is not [_, var payload, _]) return false;
+        try
+        {
+            using var json = JsonDocument.Parse(Base64UrlDecode(payload));
+            var claims = json.RootElement;
+            return ReadString(claims, "iss") == issuer && ReadString(claims, "sub") == subject
+                && claims.TryGetProperty("aud", out var audience) && (audience.ValueKind == JsonValueKind.Array
+                    ? audience.EnumerateArray().Any(item => item.ValueEquals(clientId))
+                    : audience.ValueKind == JsonValueKind.String && audience.ValueEquals(clientId))
+                && ReadString(claims, "email") is { Length: > 0 }
+                // Some providers send text instead of a boolean.
+                && claims.TryGetProperty("email_verified", out var verified)
+                && (verified.ValueKind == JsonValueKind.True || verified.ValueKind == JsonValueKind.String && verified.ValueEquals("true"));
+        }
+        catch (Exception exception) when (exception is FormatException or JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static Task ProblemAsync(HttpContext context, int status, string message)
+    {
+        context.Response.StatusCode = status;
+        context.Response.ContentType = "text/html; charset=utf-8";
+        return context.Response.WriteAsync($$"""
+            <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+            <title>Sign-in did not finish</title>
+            <style>body{font:1.125rem/1.5 system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 1.5rem}h1{font-size:1.75rem;line-height:1.2}</style>
+            <h1>You are not signed in</h1><p>{{WebUtility.HtmlEncode(message)}}</p>
+            <p><a href="/auth/oidc/login">Try again</a> or <a href="/">go to the home page</a>.</p></html>
+            """, context.RequestAborted);
     }
 
     private async Task Logout(HttpContext context)
@@ -373,7 +429,7 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
         using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
             cancellationToken: cancellationToken);
         var root = json.RootElement;
-        return new OidcTokenResponse(ReadString(root, "access_token"), ReadString(root, "refresh_token"));
+        return new OidcTokenResponse(ReadString(root, "access_token"), ReadString(root, "refresh_token"), ReadString(root, "id_token"));
     }
 
     private static string? ReadString(JsonElement root, string name) =>
@@ -402,7 +458,7 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
 
     private static bool TryDecodeTransaction(string encoded, out OidcTransaction transaction)
     {
-        transaction = new OidcTransaction("", "", "/");
+        transaction = new OidcTransaction("", "", "/", false);
         try
         {
             transaction = JsonSerializer.Deserialize(Base64UrlDecode(encoded), BrowserOidcJson.Default.OidcTransaction) ?? transaction;
@@ -439,9 +495,9 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
         MaxAge = BrowserSessions.IdleLifetime
     };
 
-    private sealed record OidcTransaction(string State, string Verifier, string ReturnUrl);
+    private sealed record OidcTransaction(string State, string Verifier, string ReturnUrl, bool IsRetry);
     [JsonSerializable(typeof(OidcTransaction))]
     private sealed partial class BrowserOidcJson : JsonSerializerContext;
 
-    internal sealed record OidcTokenResponse(string? AccessToken, string? RefreshToken);
+    internal sealed record OidcTokenResponse(string? AccessToken, string? RefreshToken, string? IdToken);
 }
