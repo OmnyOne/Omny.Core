@@ -99,6 +99,17 @@ test("work behind a title card runs with or without anything drawn", async ({ pa
   }
 });
 
+test("an opening card covers the page from the start and is counted as a subtitle", async ({ page }, testInfo) => {
+  await page.setContent("<h1>Behind</h1>");
+  const opening = { title: "Opening", description: "Before anything else", eyebrow: "Sample" };
+  const recording = await record(page, { video: testInfo.outputPath("open.webm"), annotations: true, pace: 0.2, opening,
+    theme: { background: "#123456" } });
+  expect(recording.cues).toEqual([{ start: 0, end: expect.any(Number), text: "Opening\nBefore anything else" }]);
+  await recording.chapter("Next");
+  await recording.stop();
+  expect(recording.cues).toHaveLength(2);
+});
+
 test("an environment variable turns annotations off", () => {
   expect(annotationsEnabled({})).toBeTruthy();
   expect(annotationsEnabled({ OMNY_DEMO_ANNOTATIONS: "1" })).toBeTruthy();

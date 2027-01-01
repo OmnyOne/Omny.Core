@@ -15,6 +15,18 @@ export type Size = { width: number; height: number };
 export type Choice = string | { label?: string; value?: string };
 export type Cue = { start: number; end: number; text: string };
 
+/** What a title card carries besides its words. */
+export type CardLook = {
+  /** A short line above the title. */
+  eyebrow?: string;
+  /** An image above the words, as a URL that needs no request, such as a `data:` URL. */
+  image?: string;
+};
+
+export type Card = CardLook & { title: string; description?: string };
+
+export type Theme = { background?: string; text?: string; muted?: string; accent?: string };
+
 export interface Presenter {
   readonly page: Page;
   readonly recording: boolean;
@@ -36,7 +48,7 @@ export interface Presenter {
    * A title card that covers the page. Work given as `meanwhile`, such as going to the next page and waiting for it,
    * happens behind the card, so a viewer does not watch it load. It runs even when nothing is drawn.
    */
-  chapter(title: string, description?: string, meanwhile?: () => Promise<void>): Promise<void>;
+  chapter(title: string, description?: string, meanwhile?: () => Promise<void>, look?: CardLook): Promise<void>;
   /** Waits so a viewer can look. A test does not wait. */
   pause(milliseconds: number): Promise<void>;
 }
@@ -55,6 +67,13 @@ export type RecordingOptions = {
   pace?: number;
   /** Makes the pointer's paths and typing rhythm repeatable. */
   seed?: number;
+  /**
+   * A title card that is already up at the first frame, so the video does not open on whatever the page shows. It stays
+   * until the next title card covers it.
+   */
+  opening?: Card;
+  /** The title cards' colors. */
+  theme?: Theme;
 };
 
 export interface Recording extends Presenter {
@@ -101,11 +120,26 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
   await page.addInitScript(installPointer);
   await page.evaluate(installPointer);
   mkdirSync(dirname(options.video), { recursive: true });
+  const theme = { background: "#10141b", text: "#fff", muted: "#c3cad6", accent: "#ffd54a", ...options.theme };
+  let cover: { dispose(): Promise<void> } | undefined;
+  if (annotations && options.opening) {
+    cover = await page.screencast.showOverlay(card(options.opening, theme));
+    // Drawn before the first frame is taken.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  }
   await page.screencast.start({ path: options.video, size });
   const started = Date.now();
   await page.mouse.move(pointer.x, pointer.y);
 
   const wait = (milliseconds: number) => page.waitForTimeout(Math.round(milliseconds * pace));
+  /** Long enough to read a title card. */
+  const reading = (title: string, description?: string) =>
+    Math.max(2200, (title.length + (description?.length ?? 0)) * 40) * pace;
+
+  async function uncover() {
+    await cover?.dispose();
+    cover = undefined;
+  }
 
   async function glide(to: { x: number; y: number }) {
     const from = pointer;
@@ -172,6 +206,12 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
     open = undefined;
     cues.push({ start, end: Date.now() - started, text });
     await overlay.dispose();
+  }
+
+  if (cover && options.opening) {
+    const { title, description } = options.opening;
+    await page.waitForTimeout(Math.round(reading(title, description)));
+    cues.push({ start: 0, end: Date.now() - started, text: description ? `${title}\n${description}` : title });
   }
 
   return {
@@ -245,7 +285,7 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
       await wait(milliseconds);
       await overlay.dispose();
     },
-    async chapter(title, description, meanwhile) {
+    async chapter(title, description, meanwhile, look) {
       await endCue();
       if (!annotations) {
         await meanwhile?.();
@@ -253,11 +293,11 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
         return;
       }
       const start = Date.now() - started;
-      const overlay = await page.screencast.showOverlay(card(title, description));
+      const overlay = await page.screencast.showOverlay(card({ ...look, title, description }, theme));
+      await uncover();
       try {
         await meanwhile?.();
-        const reading = Math.max(2200, (title.length + (description?.length ?? 0)) * 40) * pace;
-        await page.waitForTimeout(Math.round(Math.max(600 * pace, reading - (Date.now() - started - start))));
+        await page.waitForTimeout(Math.round(Math.max(600 * pace, reading(title, description) - (Date.now() - started - start))));
       } finally {
         await overlay.dispose();
       }
@@ -266,6 +306,7 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
     pause: wait,
     async stop() {
       await endCue();
+      await uncover();
       await page.screencast.stop();
       const subtitles = annotations ? options.video.replace(/\.[^./\\]*$/, "") + ".vtt" : null;
       if (subtitles) writeFileSync(subtitles, toWebVtt(cues), "utf8");
@@ -390,11 +431,16 @@ function subtitle(text: string): string {
     + `font:500 22px/1.4 ${font};text-align:center">${html(text)}</div></div>`;
 }
 
-function card(title: string, description?: string): string {
+function card({ title, description, eyebrow, image }: Card, theme: Required<Theme>): string {
   return '<div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;'
-    + `gap:14px;padding:0 8%;background:#10141b;color:#fff;text-align:center;font-family:${font};pointer-events:none">`
-    + `<div style="font-size:44px;font-weight:700;line-height:1.15">${html(title)}</div>`
-    + (description ? `<div style="font-size:23px;color:#c3cad6;line-height:1.4">${html(description)}</div>` : "")
+    + `gap:18px;padding:0 8%;background:${html(theme.background)};color:${html(theme.text)};text-align:center;`
+    + `font-family:${font};pointer-events:none">`
+    + (image ? `<img src="${html(image)}" alt="" style="width:76px;height:76px">` : "")
+    + (eyebrow ? `<div style="font-size:16px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;`
+      + `color:${html(theme.accent)}">${html(eyebrow)}</div>` : "")
+    + `<div style="max-width:1000px;font-size:52px;font-weight:750;line-height:1.12;text-wrap:balance">${html(title)}</div>`
+    + (description ? `<div style="max-width:820px;font-size:25px;color:${html(theme.muted)};line-height:1.4;`
+      + `text-wrap:balance">${html(description)}</div>` : "")
     + "</div>";
 }
 
