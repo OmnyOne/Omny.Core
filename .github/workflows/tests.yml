@@ -33,6 +33,11 @@ jobs:
       - run: npm test --prefix src/omny-typescript
       - run: npm run build --prefix src/omny-typescript
       - run: node --test samples/Pwa/tests/*.test.mjs
+      - run: npm ci --prefix src/omny-playwright
+      - run: npm run typecheck --prefix src/omny-playwright
+      - run: npx playwright install --with-deps chromium
+        working-directory: src/omny-playwright
+      - run: npm test --prefix src/omny-playwright
 
   sharpflare:
     runs-on: ubuntu-latest

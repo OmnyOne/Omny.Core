@@ -1,0 +1,115 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import { annotationsEnabled, plain, pointerPath, record, toWebVtt, type Presenter } from "../demo.ts";
+
+const form = `<!doctype html><title>Sample</title><body style="font-family:sans-serif;height:1600px">
+<h1>Sample form</h1>
+<label>Name <input id="name"></label>
+<label>Size <select id="size"><option value="">Choose</option><option value="s">Small</option><option value="l">Large</option></select></label>
+<label>Day <input id="day" type="date"></label>
+<div style="margin-top:900px"><button onclick="this.textContent = 'Saved'">Save</button></div>`;
+
+/** One flow, as a consumer would share it between a test and a demo. */
+async function fillForm(actor: Presenter) {
+  const { page } = actor;
+  await actor.chapter("Sample", "Filling a form");
+  await actor.say("Enter a name & choose a <size>.");
+  await actor.type(page.locator("#name"), "Sam Rivers");
+  await actor.select(page.locator("#size"), { label: "Large" });
+  await actor.fill(page.locator("#day"), "2030-04-05");
+  await actor.note(page.locator("#day"), "Any day works");
+  await actor.click(page.getByRole("button", { name: "Save" }));
+}
+
+async function expectFilled(page: Page) {
+  await expect(page.locator("#name")).toHaveValue("Sam Rivers");
+  await expect(page.locator("#size")).toHaveValue("l");
+  await expect(page.locator("#day")).toHaveValue("2030-04-05");
+  await expect(page.getByRole("button", { name: "Saved" })).toBeVisible();
+  await expect(page.locator("#omny-demo-choices")).toHaveCount(0);
+}
+
+test("a plain presenter runs a flow without drawing anything", async ({ page }) => {
+  await page.setContent(form);
+  await fillForm(plain(page));
+  await expectFilled(page);
+  await expect(page.locator("#omny-demo-pointer")).toHaveCount(0);
+});
+
+test("a recording shows the pointer and writes a video with subtitles", async ({ page }, testInfo) => {
+  await page.setContent(form);
+  const recording = await record(page, { video: testInfo.outputPath("demo.webm"), annotations: true, pace: 0.3 });
+  await fillForm(recording);
+  await expectFilled(page);
+
+  const pointer = await page.locator("#omny-demo-pointer").boundingBox();
+  const button = await page.getByRole("button", { name: "Saved" }).boundingBox();
+  // The pointer is still over what it clicked.
+  expect(pointer!.x).toBeGreaterThan(button!.x - 30);
+  expect(pointer!.y).toBeLessThan(button!.y + button!.height);
+
+  const saved = await recording.stop();
+  expect(statSync(saved.video).size).toBeGreaterThan(10_000);
+  const subtitles = readFileSync(saved.subtitles!, "utf8");
+  expect(subtitles).toContain("WEBVTT");
+  expect(subtitles).toContain("Sample\nFilling a form");
+  expect(subtitles).toContain("choose a &lt;size&gt;.");
+  expect(recording.cues.every(cue => cue.end > cue.start)).toBeTruthy();
+});
+
+test("a recording without annotations keeps the pointer and writes no subtitles", async ({ page }, testInfo) => {
+  await page.setContent(form);
+  const recording = await record(page, { video: testInfo.outputPath("quiet.webm"), annotations: false, pace: 0.2 });
+  await fillForm(recording);
+  await expectFilled(page);
+  await expect(page.locator("#omny-demo-pointer")).toHaveCount(1);
+  const saved = await recording.stop();
+  expect(saved.subtitles).toBeNull();
+  expect(existsSync(testInfo.outputPath("quiet.vtt"))).toBeFalsy();
+  expect(recording.cues).toHaveLength(0);
+});
+
+test("a click lands on a button that is still moving when it is reached for", async ({ page }, testInfo) => {
+  await page.setContent(`<body style="height:2000px;margin:0">
+<button style="position:absolute;top:900px;left:200px;width:120px;height:30px" onclick="this.textContent = 'Hit'">Go</button>
+<script>
+  // Content above arrives late and pushes the button, in steps.
+  for (const at of [500, 700, 900]) setTimeout(() => {
+    const button = document.querySelector("button");
+    button.style.top = (parseFloat(button.style.top) - 40) + "px";
+  }, at);
+</script>`);
+  const recording = await record(page, { video: testInfo.outputPath("moving.webm"), annotations: false, pace: 0.5 });
+  await recording.click(page.getByRole("button"));
+  await expect(page.getByRole("button", { name: "Hit" })).toBeVisible();
+  await recording.stop();
+});
+
+test("work behind a title card runs with or without anything drawn", async ({ page }, testInfo) => {
+  await page.setContent("<h1>First</h1>");
+  const next = () => page.setContent("<h1>Next</h1>");
+  await plain(page).chapter("Title", undefined, next);
+  await expect(page.getByRole("heading")).toHaveText("Next");
+  for (const annotations of [true, false]) {
+    await page.setContent("<h1>First</h1>");
+    const recording = await record(page, { video: testInfo.outputPath(`${annotations}.webm`), annotations, pace: 0.2 });
+    await recording.chapter("Title", "Details", next);
+    await expect(page.getByRole("heading")).toHaveText("Next");
+    await recording.stop();
+  }
+});
+
+test("an environment variable turns annotations off", () => {
+  expect(annotationsEnabled({})).toBeTruthy();
+  expect(annotationsEnabled({ OMNY_DEMO_ANNOTATIONS: "1" })).toBeTruthy();
+  for (const value of ["0", "false", "OFF", " no "]) expect(annotationsEnabled({ OMNY_DEMO_ANNOTATIONS: value })).toBeFalsy();
+});
+
+test("subtitle times and pointer paths", () => {
+  expect(toWebVtt([{ start: 61_005, end: 3_600_000, text: "Hi" }])).toBe("WEBVTT\n\n1\n00:01:01.005 --> 01:00:00.000\nHi\n");
+  const path = pointerPath({ x: 0, y: 0 }, { x: 300, y: 100 }, () => 0.9);
+  expect(path(0)).toEqual({ x: 0, y: 0 });
+  expect(path(1)).toEqual({ x: 300, y: 100 });
+  // The path curves away from the straight line.
+  expect(Math.abs(path(0.5).y - 50)).toBeGreaterThan(5);
+});
