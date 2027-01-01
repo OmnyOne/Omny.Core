@@ -85,7 +85,8 @@ export function addCognitoApplication(publicDomain: pulumi.Input<string>, domain
         ...(social.apple ? [{ id: "apple", details: {
             providerName: "SignInWithApple", providerType: "SignInWithApple", providerDetails: {
                 client_id: social.apple.servicesId, team_id: social.apple.teamId, key_id: social.apple.keyId,
-                private_key: pulumi.secret(social.apple.privateKey), authorize_scopes: "email name"
+                // Cognito wants the key from the .p8 file without its first and last line.
+                private_key: pulumi.secret(social.apple.privateKey.replace(/-----[^-]+-----|\s/g, "")), authorize_scopes: "email name"
             }
         } }] : [])
     ];

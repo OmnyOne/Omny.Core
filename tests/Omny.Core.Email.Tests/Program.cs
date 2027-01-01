@@ -9,7 +9,7 @@ using Omny.Core.Email.Ses;
 using Omny.Core.Tenancy;
 using Omny.Core.Tenancy.Cognito;
 
-var message = new EmailMessage("reader@example.test", "Status – update", "Plain text", "<p>Rich text</p>");
+var message = new EmailMessage("reader@example.test", "Status – update", "Plain text", "<p>Rich text</p>", "writer@example.test");
 
 var captured = new CapturedEmailSender(capacity: 2);
 Check(await captured.SendAsync(message, default) == EmailOutcome.Captured, "The local sender claimed a real delivery.");
@@ -43,6 +43,7 @@ using (var request = JsonDocument.Parse(await accepted))
     var simple = root.GetProperty("Content").GetProperty("Simple");
     Check(root.GetProperty("FromEmailAddress").GetString() == "sender@example.test"
         && root.GetProperty("Destination").GetProperty("ToAddresses")[0].GetString() == message.To
+        && root.GetProperty("ReplyToAddresses")[0].GetString() == message.ReplyTo
         && simple.GetProperty("Subject").GetProperty("Data").GetString() == message.Subject
         && simple.GetProperty("Body").GetProperty("Text").GetProperty("Data").GetString() == message.TextBody
         && simple.GetProperty("Body").GetProperty("Html").GetProperty("Data").GetString() == message.HtmlBody,

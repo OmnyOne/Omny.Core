@@ -1,6 +1,7 @@
 namespace Omny.Core.Email;
 
-public sealed record EmailMessage(string To, string Subject, string TextBody, string? HtmlBody = null);
+public sealed record EmailMessage(string To, string Subject, string TextBody, string? HtmlBody = null,
+    string? ReplyTo = null);
 
 /// <summary>What happened to an accepted message. A sender throws when the message was not accepted.</summary>
 public enum EmailOutcome
