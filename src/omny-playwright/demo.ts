@@ -1,6 +1,6 @@
 /**
  * Drives a page the way a person would and records it with Playwright's screencast: a visible pointer that travels to
- * what it clicks, typed text, optional on-screen annotations, and subtitles that are also saved beside the video.
+ * what it clicks, typed text, optional on-screen annotations, and captions saved beside the video.
  *
  * Write a page flow once against {@link Presenter}. A test runs it with a plain presenter, which acts at full speed and
  * shows nothing. A demo runs the same flow with a recording one.
@@ -39,7 +39,7 @@ export interface Presenter {
   select(target: Locator, choice: Choice): Promise<void>;
   /** Moves the pointer to something and rests there, without acting. */
   point(target: Locator): Promise<void>;
-  /** A subtitle. It stays until the next one, or until {@link hush}. */
+  /** A caption. It is not drawn: it goes in the subtitle file, and lasts until the next one or {@link hush}. */
   say(text: string): Promise<void>;
   hush(): Promise<void>;
   /** A short label beside an element. */
@@ -59,7 +59,7 @@ export type RecordingOptions = {
   /** The video's size. The default is the page's viewport. */
   size?: Size;
   /**
-   * On-screen text: title cards, labels and subtitles, and the subtitle file. `false` records only the pages and the
+   * On-screen text: title cards and labels, and the caption file. `false` records only the pages and the
    * pointer. The default comes from {@link annotationsEnabled}.
    */
   annotations?: boolean;
@@ -115,14 +115,15 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
   const random = generator(options.seed ?? 1);
   const cues: Cue[] = [];
   let pointer = { x: viewport.width * 0.62, y: viewport.height * 0.55 };
-  let open: { start: number; text: string; overlay: { dispose(): Promise<void> } } | undefined;
+  /** The caption that is running, if one is. Captions go in the subtitle file and are never drawn into the video. */
+  let open: { start: number; text: string } | undefined;
 
   await page.addInitScript(installPointer);
   await page.evaluate(installPointer);
   mkdirSync(dirname(options.video), { recursive: true });
   const theme = { background: "#10141b", text: "#fff", muted: "#c3cad6", accent: "#ffd54a", ...options.theme };
   /** The title card that is up, if one is. */
-  let cover: { start: number; text: string; overlay: { dispose(): Promise<void> } } | undefined;
+  let cover: { dispose(): Promise<void> } | undefined;
   let cards = 0;
   /**
    * Puts a card over the page. An overlay is drawn again only after a new document has painted, so each new document
@@ -140,9 +141,7 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
     } };
   }
   if (annotations && options.opening) {
-    const { title, description } = options.opening;
-    cover = { start: 0, text: cardText(title, description),
-      overlay: await coverWith(options.opening) };
+    cover = await coverWith(options.opening);
     // Drawn before the first frame is taken.
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   }
@@ -157,10 +156,9 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
 
   async function uncover() {
     if (!cover) return;
-    const { start, text, overlay } = cover;
+    const shown = cover;
     cover = undefined;
-    cues.push({ start, end: Date.now() - started, text });
-    await overlay.dispose();
+    await shown.dispose();
   }
 
   async function glide(to: { x: number; y: number }) {
@@ -225,10 +223,9 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
 
   async function endCue() {
     if (!open) return;
-    const { start, text, overlay } = open;
+    const { start, text } = open;
     open = undefined;
     cues.push({ start, end: Date.now() - started, text });
-    await overlay.dispose();
   }
 
   if (cover && options.opening) {
@@ -290,10 +287,9 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
         await wait(600);
         return;
       }
-      const overlay = await page.screencast.showOverlay(subtitle(text));
       await endCue();
       await uncover();
-      open = { start: Date.now() - started, text, overlay };
+      open = { start: Date.now() - started, text };
       await wait(Math.max(1600, text.length * 45));
     },
     hush: endCue,
@@ -320,7 +316,7 @@ export async function record(page: Page, options: RecordingOptions): Promise<Rec
       // The new card goes up before the old one comes down.
       const overlay = await coverWith({ ...look, title, description });
       await uncover();
-      cover = { start, text: cardText(title, description), overlay };
+      cover = overlay;
       await meanwhile?.();
       await page.waitForTimeout(Math.round(Math.max(600 * pace, reading(title, description) - (Date.now() - started - start))));
     },
@@ -448,14 +444,6 @@ const font = "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif";
 function html(text: string): string {
   return text.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
 }
-
-function subtitle(text: string): string {
-  return '<div style="position:fixed;left:0;right:0;bottom:28px;display:flex;justify-content:center;pointer-events:none">'
-    + `<div style="max-width:78%;background:rgba(12,14,18,.86);color:#fff;border-radius:10px;padding:10px 20px;`
-    + `font:500 22px/1.4 ${font};text-align:center">${html(text)}</div></div>`;
-}
-
-const cardText = (title: string, description?: string) => description ? `${title}\n${description}` : title;
 
 /** Runs in the page, before it paints. */
 function drawUnderCard({ id, markup }: { id: string; markup: string }) {

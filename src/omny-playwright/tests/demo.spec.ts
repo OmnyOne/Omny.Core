@@ -36,7 +36,7 @@ test("a plain presenter runs a flow without drawing anything", async ({ page }) 
   await expect(page.locator("#omny-demo-pointer")).toHaveCount(0);
 });
 
-test("a recording shows the pointer and writes a video with subtitles", async ({ page }, testInfo) => {
+test("a recording shows the pointer and writes a video with a separate caption file", async ({ page }, testInfo) => {
   await page.setContent(form);
   const recording = await record(page, { video: testInfo.outputPath("demo.webm"), annotations: true, pace: 0.3 });
   await fillForm(recording);
@@ -52,7 +52,8 @@ test("a recording shows the pointer and writes a video with subtitles", async ({
   expect(statSync(saved.video).size).toBeGreaterThan(10_000);
   const subtitles = readFileSync(saved.subtitles!, "utf8");
   expect(subtitles).toContain("WEBVTT");
-  expect(subtitles).toContain("Sample\nFilling a form");
+  // A title card is already words on screen, so it is not a caption as well.
+  expect(subtitles).not.toContain("Filling a form");
   expect(subtitles).toContain("choose a &lt;size&gt;.");
   expect(recording.cues.every(cue => cue.end > cue.start)).toBeTruthy();
 });
@@ -99,19 +100,27 @@ test("work behind a title card runs with or without anything drawn", async ({ pa
   }
 });
 
-test("an opening card covers the page from the start and is counted as a subtitle", async ({ page }, testInfo) => {
+test("an opening card covers the page from the start and is not repeated as a caption", async ({ page }, testInfo) => {
   await page.setContent("<h1>Behind</h1>");
   const opening = { title: "Opening", description: "Before anything else", eyebrow: "Sample" };
   const recording = await record(page, { video: testInfo.outputPath("open.webm"), annotations: true, pace: 0.2, opening,
     theme: { background: "#123456" } });
-  // The card stays up, so its subtitle is still open.
-  expect(recording.cues).toEqual([]);
   await recording.chapter("Next");
-  expect(recording.cues).toEqual([{ start: 0, end: expect.any(Number), text: "Opening\nBefore anything else" }]);
   await recording.say("Back to the page");
-  expect(recording.cues.map(cue => cue.text)).toEqual(["Opening\nBefore anything else", "Next"]);
   await recording.stop();
-  expect(recording.cues).toHaveLength(3);
+  expect(recording.cues.map(cue => cue.text)).toEqual(["Back to the page"]);
+});
+
+test("a caption is never drawn into the page", async ({ page }, testInfo) => {
+  await page.setContent("<h1>Only this</h1>");
+  const recording = await record(page, { video: testInfo.outputPath("caption.webm"), pace: 0.1 });
+  let overlays = 0;
+  const show = page.screencast.showOverlay.bind(page.screencast);
+  page.screencast.showOverlay = (...input) => { overlays++; return show(...input); };
+  await recording.say("Read in the player");
+  await recording.stop();
+  expect(overlays).toBe(0);
+  expect(recording.cues.map(cue => cue.text)).toEqual(["Read in the player"]);
 });
 
 test("an environment variable turns annotations off", () => {
