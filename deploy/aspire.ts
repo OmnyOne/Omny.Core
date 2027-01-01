@@ -38,6 +38,7 @@ type DeploymentManifest = {
     EmailRegion?: string;
     AlertEmail?: string;
     Profile?: "standard" | "minimum-cost";
+    CacheTable?: boolean;
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -89,6 +90,7 @@ const provider = target === "floci"
             apigateway: "https://localhost:4566",
             apigatewayv2: "https://localhost:4566",
             cloudfront: "https://localhost:4566",
+            dynamodb: "https://localhost:4566",
             ec2: "https://localhost:4566",
             iam: "https://localhost:4566",
             lambda: "https://localhost:4566",
@@ -174,6 +176,38 @@ const originAccess = new aws.cloudfront.OriginAccessControl(name("ui-origin-acce
     originAccessControlOriginType: "s3",
     signingBehavior: "always",
     signingProtocol: "sigv4"
+}, { provider });
+
+// Shared by every backend, so that a role change in one is seen by the others.
+const cacheTable = manifest.CacheTable ? new aws.dynamodb.Table(name("cache"), {
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "pk",
+    attributes: [{ name: "pk", type: "S" }],
+    ttl: { attributeName: "expires", enabled: true },
+    tags: { application: appName, managedBy: "omny-core-aspire", target }
+}, { provider }) : undefined;
+const cachePolicy = cacheTable && pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+    Effect: "Allow", Action: ["dynamodb:GetItem", "dynamodb:PutItem"], Resource: cacheTable.arn
+}] });
+
+// SES reports bounces and complaints to the default event bus in its own region, which is where the rule has to be.
+const emailRegion = manifest.EmailRegion ?? region;
+const emailFeedback = !!(manifest.EmailFrom && target === "aws" && manifest.EventBackend && emailRegion === region);
+if (manifest.EmailFrom && target === "aws" && manifest.EventBackend && !emailFeedback)
+    pulumi.log.warn(`Email bounces are not recorded: SES is in ${emailRegion} and the application is in ${region}.`);
+const emailEvents = emailFeedback ? new aws.sesv2.ConfigurationSet(name("email"), {
+    configurationSetName: `${appName}-${stackName}-email`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 64),
+    tags: { application: appName, managedBy: "omny-core-aspire", target }
+}, { provider }) : undefined;
+if (emailEvents) new aws.sesv2.ConfigurationSetEventDestination(name("email-feedback"), {
+    configurationSetName: emailEvents.configurationSetName,
+    eventDestinationName: "feedback",
+    eventDestination: {
+        enabled: true,
+        matchingEventTypes: ["BOUNCE", "COMPLAINT", "REJECT"],
+        eventBridgeDestination: { eventBusArn: aws.getCallerIdentityOutput({}, { provider }).accountId
+            .apply(account => `arn:aws:events:${region}:${account}:event-bus/default`) }
+    }
 }, { provider });
 
 const backendResources = manifest.Backends.map(backend => createBackend(backend));
@@ -342,7 +376,8 @@ function createBackend(backend: DeploymentBackend) {
             OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
         } : {
             // Containers cannot reach the emulator through localhost. This is its alias on the shared Docker network.
-            AWS_ENDPOINT_URL_SQS: "http://aws-local:4566"
+            AWS_ENDPOINT_URL_SQS: "http://aws-local:4566",
+            AWS_ENDPOINT_URL_DYNAMODB: "http://aws-local:4566"
         })
     };
     if (cognito) {
@@ -374,6 +409,11 @@ function createBackend(backend: DeploymentBackend) {
         environment.OMNY_EMAIL_FROM = manifest.EmailFrom;
         environment.OMNY_EMAIL_REGION = manifest.EmailRegion ?? region;
     }
+    if (emailEvents) environment.OMNY_EMAIL_CONFIGURATION_SET = emailEvents.configurationSetName;
+    if (cacheTable && cachePolicy) {
+        environment.OMNY_CACHE_TABLE = cacheTable.name;
+        new aws.iam.RolePolicy(name(`${safe}-cache`), { role: role.id, policy: cachePolicy }, { provider });
+    }
     const tags = { application: appName, managedBy: "omny-core-aspire", target };
     const code = uploadPackage(safe, resolve(backend.ArtifactDirectory));
     const layers = collectorLayer ? [collectorLayer] : [];
@@ -384,10 +424,12 @@ function createBackend(backend: DeploymentBackend) {
     const events = manifest.EventBackend === backend.Name ? addEventDelivery({
         apiRole: role, artifact: code, variables: environment, layers, architecture, memoryMb: 512,
         vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
-        handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws",
+        handlerPolicies: { ...(emailPolicy ? { email: emailPolicy } : {}), ...(cachePolicy ? { cache: cachePolicy } : {}) },
+        operations: target === "aws",
         alarmActions, detailedAlarms: !minimumCost
     }) : undefined;
     if (logs) events?.subscribeRecovery(safe, logs);
+    if (events && emailEvents) routeEmailFeedback(events.defaultQueue, emailEvents);
     // Generated names cannot collide with functions that this stack does not own.
     const lambda = new aws.lambda.Function(name(safe), {
         role: role.arn,
@@ -442,6 +484,25 @@ function createBackend(backend: DeploymentBackend) {
         domainName: endpoint.apply(value => value.hostname),
         originPath: endpoint.apply(value => value.pathname === "/" ? undefined : value.pathname)
     };
+}
+
+// Feedback joins the event queue, so it has the same retries and dead-letter alarm as other events.
+function routeEmailFeedback(queue: aws.sqs.Queue, configurationSet: aws.sesv2.ConfigurationSet) {
+    const rule = new aws.cloudwatch.EventRule(name("email-feedback"), {
+        eventPattern: configurationSet.configurationSetName.apply(set => JSON.stringify({
+            source: ["aws.ses"],
+            "detail-type": ["Email Bounced", "Email Complaint Received", "Email Rejected"],
+            detail: { mail: { tags: { "ses:configuration-set": [set] } } }
+        }))
+    }, { provider });
+    new aws.sqs.QueuePolicy(name("email-feedback"), {
+        queueUrl: queue.url,
+        policy: pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+            Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sqs:SendMessage",
+            Resource: queue.arn, Condition: { ArnEquals: { "aws:SourceArn": rule.arn } }
+        }] })
+    }, { provider });
+    new aws.cloudwatch.EventTarget(name("email-feedback"), { rule: rule.name, arn: queue.arn }, { provider });
 }
 
 function sendEmailPolicy(from: string) {

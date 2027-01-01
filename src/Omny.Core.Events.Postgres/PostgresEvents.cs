@@ -6,6 +6,15 @@ namespace Omny.Core.Events.Postgres;
 
 public sealed class PostgresEvents(ITransactionalSql sql) : SqlEvents(sql, new PostgresOutboxStatements())
 {
+    public static new async ValueTask EnqueueAsync(ISql session, Tenant tenant, IReadOnlyList<EventEnvelope> envelopes,
+        CancellationToken token)
+    {
+        if (envelopes.Any(envelope => envelope.TenantId != tenant.Id))
+            throw new InvalidOperationException("An outbox event belongs to another tenant.");
+        foreach (var chunk in envelopes.Chunk(SqlOutboxStatements.EventsPerStatement))
+            await session.ExecuteAsync(tenant, new PostgresOutboxStatements().EnqueueAll(chunk), token);
+    }
+
     public static new async ValueTask EnqueueAsync(ISql session, Tenant tenant, EventEnvelope envelope, CancellationToken token)
     {
         if (envelope.TenantId != tenant.Id)

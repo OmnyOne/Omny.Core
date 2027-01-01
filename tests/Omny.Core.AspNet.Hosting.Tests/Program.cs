@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -10,6 +11,7 @@ using Microsoft.IdentityModel.Protocols;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Omny.Core.AspNet;
+using Omny.Core.Telemetry;
 
 using var listener = new TcpListener(IPAddress.Loopback, 0);
 listener.Start();
@@ -53,7 +55,22 @@ if (tlsBody != "ok" || tlsHost != $"localhost:{tlsPort}")
 
 Console.WriteLine("PASS OIDC metadata retrieval uses the configured transport and permits untrusted TLS only for loopback issuers");
 
-static async Task<string?> ServeOneRequestAsync(TcpListener listener)
+Environment.SetEnvironmentVariable("OMNY_TRACE_SAMPLING_RATE", "1");
+Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1");
+Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf");
+Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", $"http://127.0.0.1:{port}/custom/traces");
+var traceHost = ServeOneRequestAsync(listener, "POST /custom/traces ");
+using (OmnyTracing.CreateOmnyTracer("tests"))
+using (var source = new ActivitySource("Omny.Tests"))
+{
+    source.StartActivity("traced")?.Dispose();
+}
+if (await traceHost.WaitAsync(TimeSpan.FromSeconds(5)) != $"127.0.0.1:{port}")
+    throw new InvalidOperationException("Traces were not sent to their own endpoint.");
+
+Console.WriteLine("PASS the traces endpoint overrides the endpoint shared by all signals");
+
+static async Task<string?> ServeOneRequestAsync(TcpListener listener, string expectedStart = "GET ")
 {
     using var client = await listener.AcceptTcpClientAsync();
     await using var stream = client.GetStream();
@@ -65,8 +82,8 @@ static async Task<string?> ServeOneRequestAsync(TcpListener listener)
         if (line.StartsWith("Host: ", StringComparison.OrdinalIgnoreCase))
             host = line[6..].Trim();
     }
-    if (requestLine is null)
-        throw new InvalidOperationException("No HTTP request arrived at the configured OIDC connect host.");
+    if (requestLine?.StartsWith(expectedStart, StringComparison.Ordinal) != true)
+        throw new InvalidOperationException($"Expected a request starting with '{expectedStart}', received '{requestLine}'.");
 
     var response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
     await stream.WriteAsync(response);

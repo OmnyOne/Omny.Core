@@ -11,7 +11,8 @@ public sealed record EventEnvelope(Guid Id, string Type, string SourceId, string
     JsonElement Payload, string? TraceParent, string? TraceState, EventUserContext? UserContext = null,
     string? RootTraceId = null);
 
-public sealed record EventDelivery(EventEnvelope Envelope, string InvocationId);
+/// <param name="LastAttempt">The transport will not deliver the event again if this attempt fails.</param>
+public sealed record EventDelivery(EventEnvelope Envelope, string InvocationId, bool LastAttempt = false);
 
 public static class DurableEvents
 {
@@ -44,6 +45,12 @@ public sealed class DurableEventHandlers(JsonSerializerContext payloads)
     {
         if (payloads.GetTypeInfo(typeof(T)) is not JsonTypeInfo<T> metadata)
             throw new InvalidOperationException($"Register source-generated JSON metadata for event {type}.");
+        Subscribe(type, metadata, handler);
+    }
+
+    /// <summary>For events whose payload metadata comes from another library's context.</summary>
+    public void Subscribe<T>(string type, JsonTypeInfo<T> metadata, Func<T, EventDelivery, CancellationToken, ValueTask> handler)
+    {
         if (!handlers.TryGetValue(type, out var subscribers))
             handlers.Add(type, subscribers = []);
 

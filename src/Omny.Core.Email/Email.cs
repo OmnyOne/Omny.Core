@@ -1,6 +1,31 @@
 namespace Omny.Core.Email;
 
-public sealed record EmailMessage(string To, string Subject, string TextBody, string? HtmlBody = null);
+public sealed record EmailMessage(string To, string Subject, string TextBody, string? HtmlBody = null,
+    EmailReference? Reference = null);
+
+/// <summary>What a message was sent for, so that a later delivery failure can be matched to it.</summary>
+public sealed record EmailReference(string TenantId, string Kind, Guid Id, Guid MemberId);
+
+public enum EmailFailureType
+{
+    /// <summary>The provider would not accept the message.</summary>
+    Refused,
+    /// <summary>Every attempt to send failed.</summary>
+    GaveUp,
+    /// <summary>The recipient's mail system did not take the message.</summary>
+    Bounced,
+    /// <summary>The recipient reported the message as spam.</summary>
+    Complained,
+    /// <summary>The provider accepted the message and then discarded it.</summary>
+    Rejected
+}
+
+/// <summary>A delivery problem a mail provider reported after it accepted a message.</summary>
+public sealed record EmailFeedback(EmailReference Reference, string Recipient, string Subject, EmailFailureType Type,
+    string Reason, DateTimeOffset OccurredAt)
+{
+    public const string EventType = "omny.email-feedback.v1";
+}
 
 /// <summary>What happened to an accepted message. A sender throws when the message was not accepted.</summary>
 public enum EmailOutcome

@@ -16,8 +16,15 @@ namespace Omny.Core.Events.Lambda;
 /// </summary>
 /// <param name="databases">One tenant per distinct outbox database. Recovery visits every entry.</param>
 public sealed class LambdaEvents(SqlEvents events, IEventTransport transport, IReadOnlyCollection<Tenant> databases,
-    Func<ISql, DurableEventHandlers> handlers, string consumer)
+    Func<ISql, DurableEventHandlers> handlers, string consumer,
+    Func<string, IReadOnlyList<EventEnvelope>?>? readExternal = null)
 {
+    /// <summary>How many times the queue delivers a message before it moves to the dead-letter queue.</summary>
+    public const string MaxAttemptsVariable = "OMNY_EVENT_MAX_ATTEMPTS";
+
+    private readonly int? maxAttempts =
+        int.TryParse(Environment.GetEnvironmentVariable(MaxAttemptsVariable), out var attempts) ? attempts : null;
+
     public const string ConsumerVariable = "OMNY_EVENT_CONSUMER";
     public const string RecoveryConsumer = "recovery";
     public const string SweepRecoveredSignal = "OMNY_OUTBOX_SWEEP_RECOVERED";
@@ -110,9 +117,15 @@ public sealed class LambdaEvents(SqlEvents events, IEventTransport transport, IR
         {
             try
             {
-                var envelope = DurableEvents.Deserialize(message.Body);
-                handledTenants.Add(new Tenant(envelope.TenantId));
-                await events.ConsumeAsync(envelope, context.AwsRequestId, consumer, handlers, cancellationToken);
+                // A queue can also carry messages from other services, which the host turns into events.
+                var lastAttempt = int.TryParse(message.Attributes?.GetValueOrDefault("ApproximateReceiveCount"),
+                    out var received) && received >= maxAttempts;
+                foreach (var envelope in readExternal?.Invoke(message.Body) ?? [DurableEvents.Deserialize(message.Body)])
+                {
+                    handledTenants.Add(new Tenant(envelope.TenantId));
+                    await events.ConsumeAsync(envelope, context.AwsRequestId, consumer, handlers, cancellationToken,
+                        lastAttempt);
+                }
             }
             catch (Exception error)
             {
@@ -155,7 +168,8 @@ public sealed record LambdaEventInvocation(
 public sealed record LambdaLogsData([property: JsonPropertyName("data")] string Data);
 public sealed record LambdaQueueMessage(
     [property: JsonPropertyName("messageId")] string MessageId,
-    [property: JsonPropertyName("body")] string Body);
+    [property: JsonPropertyName("body")] string Body,
+    [property: JsonPropertyName("attributes")] Dictionary<string, string>? Attributes = null);
 public sealed record LambdaBatchFailure([property: JsonPropertyName("itemIdentifier")] string ItemIdentifier);
 public sealed record LambdaEventResult(
     [property: JsonPropertyName("batchItemFailures")] LambdaBatchFailure[] BatchItemFailures);
