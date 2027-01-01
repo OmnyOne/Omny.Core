@@ -38,6 +38,7 @@ type DeploymentManifest = {
     EmailRegion?: string;
     AlertEmail?: string;
     Profile?: "standard" | "minimum-cost";
+    CacheTable?: boolean;
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -89,6 +90,7 @@ const provider = target === "floci"
             apigateway: "https://localhost:4566",
             apigatewayv2: "https://localhost:4566",
             cloudfront: "https://localhost:4566",
+            dynamodb: "https://localhost:4566",
             ec2: "https://localhost:4566",
             iam: "https://localhost:4566",
             lambda: "https://localhost:4566",
@@ -175,6 +177,18 @@ const originAccess = new aws.cloudfront.OriginAccessControl(name("ui-origin-acce
     signingBehavior: "always",
     signingProtocol: "sigv4"
 }, { provider });
+
+// Shared by every backend, so that a role change in one is seen by the others.
+const cacheTable = manifest.CacheTable ? new aws.dynamodb.Table(name("cache"), {
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "pk",
+    attributes: [{ name: "pk", type: "S" }],
+    ttl: { attributeName: "expires", enabled: true },
+    tags: { application: appName, managedBy: "omny-core-aspire", target }
+}, { provider }) : undefined;
+const cachePolicy = cacheTable && pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+    Effect: "Allow", Action: ["dynamodb:GetItem", "dynamodb:PutItem"], Resource: cacheTable.arn
+}] });
 
 const backendResources = manifest.Backends.map(backend => createBackend(backend));
 const apiRoutes = manifest.Routes.filter(route => !route.Frontend);
@@ -342,7 +356,8 @@ function createBackend(backend: DeploymentBackend) {
             OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
         } : {
             // Containers cannot reach the emulator through localhost. This is its alias on the shared Docker network.
-            AWS_ENDPOINT_URL_SQS: "http://aws-local:4566"
+            AWS_ENDPOINT_URL_SQS: "http://aws-local:4566",
+            AWS_ENDPOINT_URL_DYNAMODB: "http://aws-local:4566"
         })
     };
     if (cognito) {
@@ -374,6 +389,10 @@ function createBackend(backend: DeploymentBackend) {
         environment.OMNY_EMAIL_FROM = manifest.EmailFrom;
         environment.OMNY_EMAIL_REGION = manifest.EmailRegion ?? region;
     }
+    if (cacheTable && cachePolicy) {
+        environment.OMNY_CACHE_TABLE = cacheTable.name;
+        new aws.iam.RolePolicy(name(`${safe}-cache`), { role: role.id, policy: cachePolicy }, { provider });
+    }
     const tags = { application: appName, managedBy: "omny-core-aspire", target };
     const code = uploadPackage(safe, resolve(backend.ArtifactDirectory));
     const layers = collectorLayer ? [collectorLayer] : [];
@@ -384,7 +403,8 @@ function createBackend(backend: DeploymentBackend) {
     const events = manifest.EventBackend === backend.Name ? addEventDelivery({
         apiRole: role, artifact: code, variables: environment, layers, architecture, memoryMb: 512,
         vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
-        handlerPolicies: emailPolicy ? { email: emailPolicy } : {}, operations: target === "aws",
+        handlerPolicies: { ...(emailPolicy ? { email: emailPolicy } : {}), ...(cachePolicy ? { cache: cachePolicy } : {}) },
+        operations: target === "aws",
         alarmActions, detailedAlarms: !minimumCost
     }) : undefined;
     if (logs) events?.subscribeRecovery(safe, logs);

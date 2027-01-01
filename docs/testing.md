@@ -35,6 +35,8 @@ The Blazor and React account controls build successfully. The focused browser te
 - `audit.mjs` groups every client span under the request or event that caused it. It reports the same statement or HTTP call repeated in one operation, the same read repeated with the same parameters, too many calls in total, large results, slow calls and operations, and server errors. Limits are in `defaultLimits`, and callers can override them.
 - It also lists reads that keep repeating across requests. Those are candidates for a cache and do not count as findings.
 
+The audit counts cache reads like any other call, so a request that reads the cache in a loop is reported.
+
 The audit throws when nothing was captured or when a call's request is missing, so an incomplete capture cannot pass. Any client span counts. DynamoDB and other HTTP services are traced through `HttpClient`. A Redis client needs its OpenTelemetry instrumentation registered before its calls appear.
 
 Seed enough data first. A query per row is invisible with two rows.

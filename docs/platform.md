@@ -35,6 +35,7 @@ The Aspire YARP `stack-ready` resource waits for the frontend and backend resour
 | `OMNY_REDIS` | Redis URI when the local cache integration is enabled. |
 | `AWS_ENDPOINT_URL` | Local AWS-service emulator endpoint injected into backend resources, with test credentials and a region. |
 | `OMNY_DYNAMODB_ENDPOINT` | The emulator endpoint when a cache option selects DynamoDB. |
+| `OMNY_CACHE_TABLE` | The DynamoDB table for tenant and role caches. Set when `PersistentCache` is DynamoDB. Locally the host creates it; the Aspire deployment provisions it. |
 | `OMNY_SQS_LOCAL_QUEUE_NAME` | The sample queue to create and poll in the local SQS emulator. |
 | `OMNY_COGNITO_CONFIG_FILE` | AppHost-generated local pool issuer, app-client ID, and sample user subjects for local Cognito OIDC. |
 | `OMNY_DEFAULT_OIDC_ISSUER` / `OMNY_DEFAULT_OIDC_AUDIENCE` | Default tenant trust set by Pulumi from its Cognito pool and public client; explicit tenant settings take precedence. |
@@ -63,6 +64,12 @@ The host registers a domain-to-tenant directory and an optional tenant database 
 `ITenantOidcProvider` resolves a tenant's trusted issuer and audience. The ASP.NET Core plugin fetches discovery metadata, validates signed bearer tokens, and refreshes signing metadata as needed. The sample reads `Omny__Oidc__<tenant>__Issuer` and `Omny__Oidc__<tenant>__Audience`. Pulumi supplies Cognito by default, and both Aspire AppHosts use local Cognito emulation. ASP.NET Core exposes authorization-code/PKCE login and callback routes, stores opaque browser sessions in PostgreSQL, rotates provider and application credentials, and clears local/provider state during logout. The Worker adapter accepts a host-provided authorization delegate. The TypeScript host accepts an OIDC lookup and a verifier callback. Without a verifier/provider, protected routes return 401. The C# and TypeScript samples share PostgreSQL-backed browser sessions and can revoke all sessions for a subject within one tenant domain. Live AWS callback verification, hosted CI, claims policies, and provider-specific access-token rules remain open. The visit-book read and write endpoints are public for the local sample.
 
 Hyperdrive supplies PostgreSQL connection metadata. `WorkerEndpoints.PostgresConnections` can resolve it or a Worker secret for the common tenant database abstraction. A supported PostgreSQL client or bridge is still needed to execute those commands from SharpFlare. The demonstrated Worker executes through its D1 binding.
+
+## Tenant and role caching
+
+The ASP.NET Core host looks up tenant domains and profiles through `CachedTenantDefinitions`. It registers `CachedTenantRoles`, which an application can use for the role interfaces. Both remember what a request or event has already loaded. With `OMNY_CACHE_TABLE` set, they also share entries between instances through DynamoDB, at the cost of one strongly consistent read for each lookup in a request. Replace `ITenantCacheStore` to use another store.
+
+Role changes made through `ITenantRoleManagement` take effect at once. Each change invalidates the entry before and after writing, and an invalidation changes its version, so a load that started earlier cannot restore the old roles. A failed read or fill falls back to the database. A failed invalidation fails the change. Edits made directly in the database appear when the entry expires: after one minute for roles and five minutes for tenant definitions. Sessions, lists of role holders, and missing entries are not cached.
 
 ## Decisions for later iterations
 

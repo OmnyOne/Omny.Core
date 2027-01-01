@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Amazon.Lambda.AspNetCoreServer.Hosting;
+using Amazon.DynamoDBv2;
 using Amazon.Lambda.Serialization.SystemTextJson;
 using Amazon.SQS;
 using Microsoft.AspNetCore.Builder;
@@ -14,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Omny.Core.Caching.DynamoDb;
 using Omny.Core.Email;
 using Omny.Core.Email.Ses;
 using Omny.Core.Events;
@@ -107,8 +109,33 @@ public static class OmnyAspNetCore
             });
             return new TenantDefinitions(profiles, domains);
         });
+        if (config["OMNY_CACHE_TABLE"] is { Length: > 0 } cacheTable)
+        {
+            var emulator = config["OMNY_DYNAMODB_ENDPOINT"];
+            services.TryAddSingleton<IAmazonDynamoDB>(_ =>
+            {
+                // A slow cache must not be slower than the database it stands in for.
+                var settings = new AmazonDynamoDBConfig { Timeout = TimeSpan.FromSeconds(1), MaxErrorRetry = 1 };
+                if (!string.IsNullOrEmpty(emulator)) settings.ServiceURL = emulator;
+                return new AmazonDynamoDBClient(settings);
+            });
+            services.TryAddSingleton<ITenantCacheStore>(provider => new DynamoDbTenantCacheStore(
+                provider.GetRequiredService<IAmazonDynamoDB>(), cacheTable,
+                provider.GetRequiredService<ILogger<DynamoDbTenantCacheStore>>()));
+            if (!aws && !string.IsNullOrEmpty(emulator))
+                services.AddHostedService(provider => new LocalCacheTable(
+                    provider.GetRequiredService<IAmazonDynamoDB>(), cacheTable));
+        }
+        services.TryAddSingleton(provider => new TenantCache(provider.GetService<ITenantCacheStore>()));
+        // Applications that keep roles in the database can register this for the role interfaces.
+        services.TryAddSingleton(provider =>
+        {
+            var store = provider.GetRequiredService<PostgresTenantConfiguration>();
+            return new CachedTenantRoles(store, store, store, store, provider.GetRequiredService<TenantCache>());
+        });
         services.TryAddSingleton(provider => new TenantDirectory(provider.GetRequiredService<ITenantDefinitions>(),
-            provider.GetRequiredService<PostgresTenantConfiguration>()));
+            new CachedTenantDefinitions(provider.GetRequiredService<PostgresTenantConfiguration>(),
+                provider.GetRequiredService<TenantCache>())));
         services.TryAddSingleton<ITenantDirectory>(provider => provider.GetRequiredService<TenantDirectory>());
         services.TryAddSingleton<ITenantOidcProvider, ConfiguredTenantOidc>();
         services.TryAddSingleton<IBrowserSessionStore>(provider => new PostgresBrowserSessions(provider.GetRequiredService<OmnyConfigurationDatabase>().Sql));
@@ -168,6 +195,11 @@ public static class OmnyAspNetCore
         var browserOidc = services.GetRequiredService<BrowserOidcEndpoints>();
         if (options.EnableOpenApi ?? app.Environment.IsDevelopment())
             app.MapOpenApi("/api/openapi/{documentName}.json");
+        app.Use(async (context, next) =>
+        {
+            using var remembered = RequestCache.Begin();
+            await next(context);
+        });
         app.UseOmnyRequestIdentity(aws);
         if (aws)
             // The Lambda adapter sends a null content type for empty responses, which function URLs may not accept.
@@ -346,3 +378,11 @@ public sealed record OmnyTenantSettings(string Id, string? Issuer, string? Audie
 [JsonSerializable(typeof(Dictionary<string, OmnyTenantSettings>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal partial class OmnyHostJson : JsonSerializerContext;
+
+internal sealed class LocalCacheTable(IAmazonDynamoDB client, string table) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken) =>
+        DynamoDbTenantCacheStore.CreateTableAsync(client, table, cancellationToken);
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}

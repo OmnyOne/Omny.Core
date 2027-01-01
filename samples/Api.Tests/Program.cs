@@ -1,3 +1,6 @@
+using Amazon.DynamoDBv2;
+using Microsoft.Extensions.Logging.Abstractions;
+using Omny.Core.Caching.DynamoDb;
 using Omny.Core.Events.Sql;
 using System.Diagnostics;
 using System.IO.Compression;
@@ -269,8 +272,40 @@ Check(missed.All(item => lambdaTransport.Sent.Contains(item.Id)), "The sweep did
 Check(lambdaContext.Lines.Last().Contains($"{LambdaEvents.SweepRecoveredSignal} count=23"), "The sweep did not report what it recovered.");
 Console.WriteLine("PASS Lambda event batches, partial failures, follow-ups, and outbox recovery");
 
+var outboxBatch = Enumerable.Range(0, SqlOutboxStatements.EventsPerStatement + 1)
+    .Select(_ => envelope with { Id = Guid.NewGuid(), SourceId = "batch-" + tenant.Id }).ToArray();
+await sql.InTransactionAsync(tenant, (session, token) => PostgresEvents.EnqueueAsync(session, tenant, outboxBatch, token), default);
+var enqueued = await sql.QueryAsync(tenant, new SqlStatement("SELECT count(*) FROM omny_outbox WHERE source_id = @source",
+    new SqlParameter("source", "batch-" + tenant.Id)), row => row.GetInt64(0), default);
+Check(enqueued.Single() == outboxBatch.Length, "The batch enqueue did not write every event.");
+await sql.ExecuteAsync(tenant, new SqlStatement("DELETE FROM omny_outbox WHERE source_id = @source",
+    new SqlParameter("source", "batch-" + tenant.Id)), default);
+Console.WriteLine("PASS batch outbox enqueue");
+
 if (Environment.GetEnvironmentVariable("OMNY_TEST_SQS_ENDPOINT") is { } endpoint)
 {
+    using var dynamo = new AmazonDynamoDBClient(new BasicAWSCredentials("test", "test"),
+        new AmazonDynamoDBConfig { ServiceURL = endpoint, AuthenticationRegion = "us-east-1" });
+    var table = "omny-cache-" + tenant.Id;
+    await DynamoDbTenantCacheStore.CreateTableAsync(dynamo, table, default);
+    await DynamoDbTenantCacheStore.CreateTableAsync(dynamo, table, default);
+    var cache = new DynamoDbTenantCacheStore(dynamo, table, NullLogger.Instance);
+    var empty = (await cache.ReadAsync("key", default))!.Value;
+    Check(empty is { Value: null, Version: null }, "An unknown key had an entry.");
+    await cache.FillAsync("key", "first", empty.Version, TimeSpan.FromMinutes(1), default);
+    var filled = (await cache.ReadAsync("key", default))!.Value;
+    Check(filled.Value == "first", "The value was not cached.");
+    await cache.InvalidateAsync("key", default);
+    await cache.FillAsync("key", "stale", filled.Version, TimeSpan.FromMinutes(1), default);
+    var invalidated = (await cache.ReadAsync("key", default))!.Value;
+    Check(invalidated.Value is null, "A fill that read before the invalidation was accepted.");
+    await cache.FillAsync("key", "expired", invalidated.Version, TimeSpan.FromSeconds(-1), default);
+    Check((await cache.ReadAsync("key", default))!.Value.Value is null, "An expired value was returned.");
+    var missing = new DynamoDbTenantCacheStore(dynamo, table + "-missing", NullLogger.Instance);
+    Check(await missing.ReadAsync("key", default) is null, "A failed read did not fall back to the source.");
+    await dynamo.DeleteTableAsync(table);
+    Console.WriteLine("PASS DynamoDB tenant cache");
+
     using var sqs = new AmazonSQSClient(new BasicAWSCredentials("test", "test"),
         new AmazonSQSConfig { ServiceURL = endpoint, AuthenticationRegion = "us-east-1" });
     var general = (await sqs.CreateQueueAsync($"omny-default-{tenant.Id}")).QueueUrl;

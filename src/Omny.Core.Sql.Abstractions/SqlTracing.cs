@@ -12,6 +12,7 @@ public static class SqlTracing
     /// <summary>Outside the "Omny.*" pattern, so that a host can leave statements out and still collect its other spans.</summary>
     public const string ActivitySourceName = "OmnyCore.Sql";
 
+    private const int MaxQueryText = 8_000;
     private static readonly ActivitySource Source = new(ActivitySourceName);
     private static readonly byte[] HashKey = RandomNumberGenerator.GetBytes(32);
 
@@ -26,7 +27,8 @@ public static class SqlTracing
         if (activity is not { IsAllDataRequested: true })
             return activity;
         return activity.SetTag("db.system.name", system)
-            .SetTag("db.query.text", statement.Text)
+            // A multi-row statement can run to hundreds of kilobytes.
+            .SetTag("db.query.text", statement.Text.Length <= MaxQueryText ? statement.Text : statement.Text[..MaxQueryText])
             .SetTag("omny.db.parameters_hash", Hash(statement.Parameters));
     }
 

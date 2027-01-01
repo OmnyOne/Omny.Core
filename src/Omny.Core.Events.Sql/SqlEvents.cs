@@ -16,6 +16,7 @@ public readonly record struct OutboxFlushResult(int Published, OutboxFlushState 
 public interface IOutboxStatements
 {
     SqlStatement Enqueue(EventEnvelope envelope);
+    SqlStatement EnqueueAll(IReadOnlyList<EventEnvelope> envelopes);
     SqlStatement Claim(string? sourceId);
     SqlStatement MarkFailed(Guid id);
     SqlStatement MarkSent(Guid id);
@@ -45,6 +46,17 @@ public class SqlEvents(ITransactionalSql sql, IOutboxStatements statements)
             throw new InvalidOperationException("The outbox event belongs to another tenant.");
 
         await session.ExecuteAsync(tenant, statements.Enqueue(envelope), cancellationToken);
+    }
+
+    /// <summary>Enqueues many events with few statements.</summary>
+    public async ValueTask EnqueueAsync(ISql session, Tenant tenant, IReadOnlyList<EventEnvelope> envelopes,
+        CancellationToken cancellationToken)
+    {
+        if (envelopes.Any(envelope => envelope.TenantId != tenant.Id))
+            throw new InvalidOperationException("An outbox event belongs to another tenant.");
+
+        foreach (var chunk in envelopes.Chunk(SqlOutboxStatements.EventsPerStatement))
+            await session.ExecuteAsync(tenant, statements.EnqueueAll(chunk), cancellationToken);
     }
 
     public async ValueTask<int> DispatchAsync(Tenant database, IEventTransport transport, string? sourceId = null,
@@ -117,6 +129,7 @@ public class SqlEvents(ITransactionalSql sql, IOutboxStatements statements)
         var tenant = new Tenant(envelope.TenantId);
         return sql.InTransactionAsync(tenant, async (session, token) =>
         {
+            using var remembered = RequestCache.Begin();
             var accepted = await session.ExecuteAsync(tenant, statements.Accept(consumer, envelope.Id), token);
             if (accepted == 0)
                 return;
@@ -137,6 +150,17 @@ public abstract class SqlOutboxStatements : IOutboxStatements
     public virtual SqlStatement Enqueue(EventEnvelope envelope) => new(
         "INSERT INTO omny_outbox(id, source_id, body) VALUES (@id, @source, @body)",
         new("id", envelope.Id), new("source", envelope.SourceId), new("body", DurableEvents.Serialize(envelope)));
+
+    public const int EventsPerStatement = 500;
+
+    public virtual SqlStatement EnqueueAll(IReadOnlyList<EventEnvelope> envelopes) => new(
+        "INSERT INTO omny_outbox(id, source_id, body) VALUES "
+            + string.Join(", ", envelopes.Select((_, index) => $"(@id{index}, @source{index}, @body{index})")),
+        envelopes.SelectMany((envelope, index) => new SqlParameter[]
+        {
+            new("id" + index, envelope.Id), new("source" + index, envelope.SourceId),
+            new("body" + index, DurableEvents.Serialize(envelope))
+        }).ToArray());
 
     public abstract SqlStatement Claim(string? sourceId);
 
