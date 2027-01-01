@@ -169,6 +169,10 @@ await tenantConfiguration.AssignRoleAsync(tenant, roleSubject, "staff", default)
 var assignedRoles = await tenantConfiguration.FindRolesAsync(tenant, roleSubject, default);
 Check(assignedRoles is { Count: 1 } && assignedRoles.Contains("staff"),
     "Role assignment was not persisted exactly once.");
+Check((await tenantConfiguration.FindSubjectsAsync(tenant, ["admin", "staff"], default)).SequenceEqual([roleSubject])
+    && (await tenantConfiguration.FindSubjectsAsync(tenant, ["admin"], default)).Count == 0
+    && (await tenantConfiguration.FindSubjectsAsync(tenant, [], default)).Count == 0,
+    "Role holders did not match the persisted grants.");
 await tenantConfiguration.RemoveRoleAsync(tenant, roleSubject, "staff", default);
 var removedRoles = await tenantConfiguration.FindRolesAsync(tenant, roleSubject, default);
 Check(removedRoles is { Count: 0 }, "Role removal did not remove the persisted grant.");

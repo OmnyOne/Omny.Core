@@ -59,6 +59,18 @@ await Check("configured stores are required to return valid tenant and domain pa
     await Throws<InvalidOperationException>(async () => await new TenantDirectory(profiles, badOwner).ResolveAsync("bad.test"));
 });
 
+await Check("role holders are listed once and stay within their tenant", async () =>
+{
+    var holder = new TenantSubject("https://issuer.example.test", "holder");
+    var roles = new TenantRoleAssignments([
+        new("first", holder, ["editor", "reviewer"]),
+        new("first", new(holder.Issuer, "reader"), ["reader"]),
+        new("second", new(holder.Issuer, "other"), ["editor"])]);
+    var found = await roles.FindSubjectsAsync(new Tenant("first"), ["editor", "reviewer"], default);
+    Equal(1, found.Count);
+    Equal(holder, found[0]);
+});
+
 Console.WriteLine($"PASS {passed} tenancy contract checks");
 return;
 
