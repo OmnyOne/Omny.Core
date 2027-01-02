@@ -53,3 +53,38 @@ npm ci --prefix src/omny-typescript
 Local `dotnet pack` and `npm pack` produce the NuGet and npm artifacts. The analyzer package places the generator under `analyzers/dotnet/cs`; the NuGet packages include the root README and repository metadata, and the npm manifest includes a description and repository path. The npm project stays private until release setup is ready. A GitHub build can upload these files and selected Playwright artifacts without publishing to a package registry. Before the first public release, choose the license, finalize package descriptions and compatibility policy for supported target frameworks and Node versions, review dependency versions and public APIs, and define release/versioning policy and registry credentials.
 
 Run the Worker smoke test locally with `npm ci --prefix samples/Worker` followed by `npm test --prefix samples/Worker`. It uses a disposable local D1 database.
+
+## Recorded demos
+
+`src/omny-playwright/demo.ts` runs a page flow the way a person would and records it with Playwright's screencast.
+A consumer writes each flow once against `Presenter`:
+
+```ts
+import { plain, record, type Presenter } from "<core>/src/omny-playwright/demo.ts";
+
+export async function saveName(actor: Presenter, name: string) {
+  await actor.say("Give it a name.");
+  await actor.type(actor.page.getByLabel("Name"), name);
+  await actor.click(actor.page.getByRole("button", { name: "Save" }));
+}
+
+// In a test: full speed, nothing drawn.
+await saveName(plain(page), "Sample");
+
+// In a demo.
+const recording = await record(page, { video: "demo.webm" });
+await saveName(recording, "Sample");
+await recording.stop(); // demo.webm and demo.vtt
+```
+
+A recording draws a pointer that travels on a curved path to what it clicks, types key by key, and draws the choices of
+a select, which the browser's own drop-down leaves out of a screencast. It clicks only once its target holds still. `chapter`, `say` and `note` add title cards,
+captions and labels. A title card can cover the next page while it loads, and stays until the next action shows the page, and an `opening` card is up from the first frame. Cards take a color
+theme, a short line above the title, and an image. What `say` is given is never drawn into the video: it is saved as WebVTT captions beside it, which a viewer can turn on.
+
+Set `OMNY_DEMO_ANNOTATIONS=0`, or pass `annotations: false`, to record only the pages and the pointer.
+
+The module imports only types from Playwright, so the consumer's installed version runs. Record with synthetic data
+only. Recording needs Playwright's `chromium` and `ffmpeg`, which `npx playwright install chromium` provides.
+
+Checks: `npm ci && npm run typecheck && npm test` in `src/omny-playwright`.

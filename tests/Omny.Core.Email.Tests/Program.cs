@@ -1,12 +1,15 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Amazon.CognitoIdentityProvider;
 using Amazon.Runtime;
 using Amazon.SimpleEmailV2;
 using Omny.Core.Email;
 using Omny.Core.Email.Ses;
+using Omny.Core.Tenancy;
+using Omny.Core.Tenancy.Cognito;
 
-var message = new EmailMessage("reader@example.test", "Status – update", "Plain text", "<p>Rich text</p>");
+var message = new EmailMessage("reader@example.test", "Status – update", "Plain text", "<p>Rich text</p>", "writer@example.test");
 
 var captured = new CapturedEmailSender(capacity: 2);
 Check(await captured.SendAsync(message, default) == EmailOutcome.Captured, "The local sender claimed a real delivery.");
@@ -40,6 +43,7 @@ using (var request = JsonDocument.Parse(await accepted))
     var simple = root.GetProperty("Content").GetProperty("Simple");
     Check(root.GetProperty("FromEmailAddress").GetString() == "sender@example.test"
         && root.GetProperty("Destination").GetProperty("ToAddresses")[0].GetString() == message.To
+        && root.GetProperty("ReplyToAddresses")[0].GetString() == message.ReplyTo
         && simple.GetProperty("Subject").GetProperty("Data").GetString() == message.Subject
         && simple.GetProperty("Body").GetProperty("Text").GetProperty("Data").GetString() == message.TextBody
         && simple.GetProperty("Body").GetProperty("Html").GetProperty("Data").GetString() == message.HtmlBody,
@@ -69,6 +73,26 @@ catch (AmazonSimpleEmailServiceV2Exception) { }
 await unavailable;
 Console.WriteLine("PASS SES separates permanent rejection from a retryable outage");
 
+using var users = new AmazonCognitoIdentityProviderClient(new BasicAWSCredentials("test", "test"),
+    new AmazonCognitoIdentityProviderConfig { ServiceURL = $"http://127.0.0.1:{port}", AuthenticationRegion = "us-east-1", MaxErrorRetry = 0 });
+var accounts = new CognitoSignInAccounts(users, "pool_1", new TestOidc());
+var created = ServeAsync(200, """{"User":{"Username":"1"}}""", null);
+Check(await accounts.EnsureAsync(new("shared"), "reader@example.test", default), "An account in the managed pool was not created.");
+using (var request = JsonDocument.Parse(await created))
+{
+    var root = request.RootElement;
+    Check(root.GetProperty("UserPoolId").GetString() == "pool_1" && root.GetProperty("Username").GetString() == "reader@example.test"
+        && root.GetProperty("MessageAction").GetString() == "SUPPRESS" && !root.TryGetProperty("TemporaryPassword", out _)
+        && root.GetProperty("UserAttributes").EnumerateArray().Any(item => item.GetProperty("Name").GetString() == "email_verified"
+            && item.GetProperty("Value").GetString() == "true"), "The account must have a verified email and no password.");
+}
+var existing = ServeAsync(400, """{"message":"User account already exists"}""", "UsernameExistsException");
+Check(await accounts.EnsureAsync(new("shared"), "reader@example.test", default), "An account that exists is enough.");
+await existing;
+Check(!await accounts.EnsureAsync(new("own"), "reader@example.test", default)
+    && !await accounts.EnsureAsync(new("none"), "reader@example.test", default), "Other identity providers keep their own accounts.");
+Console.WriteLine("PASS invited people get an account only in the managed user pool");
+
 async Task<string> ServeAsync(int status, string response, string? errorType)
 {
     var context = await listener.GetContextAsync();
@@ -94,4 +118,14 @@ static void Check(bool condition, string failure)
 {
     if (!condition)
         throw new InvalidOperationException(failure);
+}
+
+sealed class TestOidc : ITenantOidcProvider
+{
+    public ValueTask<TenantOidc?> FindAsync(Tenant tenant, CancellationToken cancellationToken) => ValueTask.FromResult(tenant.Id switch
+    {
+        "shared" => new TenantOidc(new("https://identity.example.test/pool_1"), "client"),
+        "own" => new TenantOidc(new("https://login.example.test"), "client"),
+        _ => null
+    });
 }

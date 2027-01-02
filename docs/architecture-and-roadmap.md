@@ -252,6 +252,8 @@ To prevent every new SaaS product from rebuilding standard B2B/B2C infrastructur
 
 * **Recent Verification:** API and both AppHost builds pass without warnings. C# AppHost with Blazor passes 15 browser tests with 3 skipped; C# AppHost with React and TypeScript AppHost with React each pass 16 with 2 skipped. All combinations exercise the local Cognito BFF callback, provider refresh, application-session rotation, logout, Blazor and React PWA update recovery, and C#/TypeScript session parity. The SharpFlare Worker D1 smoke test passes.
 
+* **Own Domain & Tenant Subdomains:** An AWS deployment can set `PublicDomain` to serve a domain and its direct subdomains with a certificate that AWS renews. It can create the DNS records in Cloudflare. Tenant hosts share one sign-in callback and one logout URL in the ASP.NET Core host. Checked with `npm run typecheck` and `npm test` in `deploy` (32 pass, including one that builds the AWS stack with mocked resources), and with `dotnet run --project tests/Omny.Core.AspNet.Tests`. It has not been deployed to AWS. The TypeScript host does not have the shared callback.
+
 ### Incomplete or Unproven
 
 * **NativeAOT Publish & Browser WASM Plugins:** Local NativeAOT publish of `ApiHost` stalled prior to artifact emission (blocked offline by NuGet vulnerability metadata lookup); full AOT trimming compatibility and the React C# WASM plugin bridge remain unproven.

@@ -24,6 +24,7 @@ public sealed class SesEmailSender(IAmazonSimpleEmailServiceV2 client, string fr
                 ConfigurationSetName = string.IsNullOrWhiteSpace(configurationSet) ? null : configurationSet,
                 EmailTags = message.Reference is { } reference ? SesFeedback.Tags(reference) : null,
                 Destination = new Destination { ToAddresses = [message.To] },
+                ReplyToAddresses = message.ReplyTo is null ? null : [message.ReplyTo],
                 Content = new EmailContent
                 {
                     Simple = new Message { Subject = new Content { Data = message.Subject, Charset = "UTF-8" }, Body = body }
