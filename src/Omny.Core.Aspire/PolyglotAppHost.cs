@@ -237,7 +237,8 @@ public static class PolyglotAppHostExtensions
             if (string.IsNullOrWhiteSpace(definition.ApplicationName))
                 throw new InvalidOperationException("ApplicationName is required when deployment is configured.");
             builder.AddOmnyDeployment(definition.ApplicationName, deployment, definition.Applications,
-                builder.AppHostDirectory, definition.TraceSamplingRate, definition.Postgres);
+                builder.AppHostDirectory, definition.TraceSamplingRate, definition.Postgres,
+                definition.Cache?.PersistentCache == CacheType.DynamoDB);
         }
         return gateway;
     }

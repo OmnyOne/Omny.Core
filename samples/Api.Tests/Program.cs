@@ -1,3 +1,6 @@
+using Amazon.DynamoDBv2;
+using Microsoft.Extensions.Logging.Abstractions;
+using Omny.Core.Caching.DynamoDb;
 using Omny.Core.Events.Sql;
 using System.Diagnostics;
 using System.IO.Compression;
@@ -47,6 +50,35 @@ catch (ExpectedFailure)
     Check(await CountAsync("SELECT count(*) FROM omny_outbox WHERE id = @id") == 0, "The event survived a rollback.");
 }
 Console.WriteLine("PASS atomic rollback");
+
+var statementSpans = new List<Activity>();
+using (var listener = new ActivityListener
+{
+    ShouldListenTo = candidate => candidate.Name == SqlTracing.ActivitySourceName,
+    Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+    ActivityStopped = statementSpans.Add
+})
+{
+    ActivitySource.AddActivityListener(listener);
+    async Task ReadAsync(params int[] values) => await sql.QueryAsync(tenant, new SqlStatement(
+        "SELECT value::bigint FROM unnest(@values) AS value", new SqlParameter("values", values)), row => row.GetInt64(0), default);
+    await ReadAsync(1);
+    Check(statementSpans.Count == 0, "A statement outside a trace started its own.");
+    using (var request = new Activity("request").SetIdFormat(ActivityIdFormat.W3C).Start())
+    {
+        await ReadAsync(40417, 2);
+        await ReadAsync(40417, 2);
+        await ReadAsync(2, 40417);
+        Check(statementSpans.Count == 3 && statementSpans.All(span => span.ParentSpanId == request.SpanId
+            && span.Kind == ActivityKind.Client && span.GetTagItem("db.response.returned_rows") is 2),
+            "Statements were not traced under their request.");
+    }
+    var hashes = statementSpans.Select(span => (string)span.GetTagItem("omny.db.parameters_hash")!).ToArray();
+    Check(hashes[0] == hashes[1] && hashes[1] != hashes[2], "The parameter hash does not identify repeated values.");
+    Check(!statementSpans.SelectMany(span => span.TagObjects).Any(tag => tag.Value?.ToString()?.Contains("40417") == true),
+        "A parameter value was exported.");
+}
+Console.WriteLine("PASS statement tracing");
 
 var typedTable = "omny_sql_reader_test_" + Guid.NewGuid().ToString("N");
 await sql.ExecuteAsync(tenant, new SqlStatement($"""
@@ -140,6 +172,10 @@ await tenantConfiguration.AssignRoleAsync(tenant, roleSubject, "staff", default)
 var assignedRoles = await tenantConfiguration.FindRolesAsync(tenant, roleSubject, default);
 Check(assignedRoles is { Count: 1 } && assignedRoles.Contains("staff"),
     "Role assignment was not persisted exactly once.");
+Check((await tenantConfiguration.FindSubjectsAsync(tenant, ["admin", "staff"], default)).SequenceEqual([roleSubject])
+    && (await tenantConfiguration.FindSubjectsAsync(tenant, ["admin"], default)).Count == 0
+    && (await tenantConfiguration.FindSubjectsAsync(tenant, [], default)).Count == 0,
+    "Role holders did not match the persisted grants.");
 await tenantConfiguration.RemoveRoleAsync(tenant, roleSubject, "staff", default);
 var removedRoles = await tenantConfiguration.FindRolesAsync(tenant, roleSubject, default);
 Check(removedRoles is { Count: 0 }, "Role removal did not remove the persisted grant.");
@@ -236,8 +272,43 @@ Check(missed.All(item => lambdaTransport.Sent.Contains(item.Id)), "The sweep did
 Check(lambdaContext.Lines.Last().Contains($"{LambdaEvents.SweepRecoveredSignal} count=23"), "The sweep did not report what it recovered.");
 Console.WriteLine("PASS Lambda event batches, partial failures, follow-ups, and outbox recovery");
 
+var outboxBatch = Enumerable.Range(0, SqlOutboxStatements.EventsPerStatement + 1)
+    .Select(_ => envelope with { Id = Guid.NewGuid(), SourceId = "batch-" + tenant.Id }).ToArray();
+await sql.InTransactionAsync(tenant, (session, token) => PostgresEvents.EnqueueAsync(session, tenant, outboxBatch, token), default);
+var enqueued = await sql.QueryAsync(tenant, new SqlStatement("SELECT count(*) FROM omny_outbox WHERE source_id = @source",
+    new SqlParameter("source", "batch-" + tenant.Id)), row => row.GetInt64(0), default);
+Check(enqueued.Single() == outboxBatch.Length, "The batch enqueue did not write every event.");
+await sql.ExecuteAsync(tenant, new SqlStatement("DELETE FROM omny_outbox WHERE source_id = @source",
+    new SqlParameter("source", "batch-" + tenant.Id)), default);
+Console.WriteLine("PASS batch outbox enqueue");
+
+await MessagingChecks.RunAsync(database, sql, events);
+Console.WriteLine("PASS groups, broadcast audiences, delivery, and recipient history");
+
 if (Environment.GetEnvironmentVariable("OMNY_TEST_SQS_ENDPOINT") is { } endpoint)
 {
+    using var dynamo = new AmazonDynamoDBClient(new BasicAWSCredentials("test", "test"),
+        new AmazonDynamoDBConfig { ServiceURL = endpoint, AuthenticationRegion = "us-east-1" });
+    var table = "omny-cache-" + tenant.Id;
+    await DynamoDbTenantCacheStore.CreateTableAsync(dynamo, table, default);
+    await DynamoDbTenantCacheStore.CreateTableAsync(dynamo, table, default);
+    var cache = new DynamoDbTenantCacheStore(dynamo, table, NullLogger.Instance);
+    var empty = (await cache.ReadAsync("key", default))!.Value;
+    Check(empty is { Value: null, Version: null }, "An unknown key had an entry.");
+    await cache.FillAsync("key", "first", empty.Version, TimeSpan.FromMinutes(1), default);
+    var filled = (await cache.ReadAsync("key", default))!.Value;
+    Check(filled.Value == "first", "The value was not cached.");
+    await cache.InvalidateAsync("key", default);
+    await cache.FillAsync("key", "stale", filled.Version, TimeSpan.FromMinutes(1), default);
+    var invalidated = (await cache.ReadAsync("key", default))!.Value;
+    Check(invalidated.Value is null, "A fill that read before the invalidation was accepted.");
+    await cache.FillAsync("key", "expired", invalidated.Version, TimeSpan.FromSeconds(-1), default);
+    Check((await cache.ReadAsync("key", default))!.Value.Value is null, "An expired value was returned.");
+    var missing = new DynamoDbTenantCacheStore(dynamo, table + "-missing", NullLogger.Instance);
+    Check(await missing.ReadAsync("key", default) is null, "A failed read did not fall back to the source.");
+    await dynamo.DeleteTableAsync(table);
+    Console.WriteLine("PASS DynamoDB tenant cache");
+
     using var sqs = new AmazonSQSClient(new BasicAWSCredentials("test", "test"),
         new AmazonSQSConfig { ServiceURL = endpoint, AuthenticationRegion = "us-east-1" });
     var general = (await sqs.CreateQueueAsync($"omny-default-{tenant.Id}")).QueueUrl;

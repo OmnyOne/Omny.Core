@@ -336,6 +336,8 @@ public sealed class OmnyApp(IDistributedApplicationBuilder builder)
                     app.WaitForCompletion(completionDependency);
                 if (usesDynamo)
                     app.SetEnvironment("OMNY_DYNAMODB_ENDPOINT", ReferenceExpression.Create($"{emulator.Resource.PrimaryEndpoint}"));
+                if (cache?.PersistentCache == CacheType.DynamoDB)
+                    app.SetEnvironment("OMNY_CACHE_TABLE", ReferenceExpression.Create($"omny-cache"));
             }
         }
     }

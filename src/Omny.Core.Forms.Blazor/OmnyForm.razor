@@ -1,0 +1,56 @@
+@* Shows the current version of a form and submits answers to it. react.tsx renders the same elements, names and classes. *@
+@if (session is null || (session.Status == FormSessionStatus.Loading && session.Message == ""))
+{
+    <p class="omny-form-status">Loading…</p>
+}
+else if (session.Status == FormSessionStatus.Missing)
+{
+    <p class="omny-form-status">This form is not available.</p>
+}
+else if (session.Form is null)
+{
+    <p role="alert">@session.Message</p>
+}
+else if (session.Status == FormSessionStatus.Sent)
+{
+    <p role="status" class="omny-form-sent">Your answers have been sent.</p>
+}
+else
+{
+    <form class="omny-form" novalidate @onsubmit="Submit">
+        <h2>@session.Form.Title</h2>
+        @foreach (var field in session.Form.Fields)
+        {
+            <FieldInput @key="field.Id" Session="session" Field="field" Id="@($"{prefix}-{field.Id}")" />
+        }
+        @if (session.Message != "")
+        {
+            <p role="alert">@session.Message</p>
+        }
+        <button type="submit" disabled="@(session.Status == FormSessionStatus.Sending)">@SubmitLabel</button>
+    </form>
+}
+
+@code {
+    [Parameter, EditorRequired] public FormClient Client { get; set; } = default!;
+    [Parameter, EditorRequired] public string FormId { get; set; } = "";
+    [Parameter] public string SubmitLabel { get; set; } = "Submit";
+    [Parameter] public EventCallback<string> OnSubmitted { get; set; }
+
+    private readonly string prefix = "form-" + Guid.NewGuid().ToString("N")[..8];
+    private (FormClient, string) loaded;
+    private FormSession? session;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded == (Client, FormId)) return;
+        loaded = (Client, FormId);
+        session = new FormSession(Client, FormId, () => InvokeAsync(StateHasChanged));
+        await session.LoadAsync();
+    }
+
+    private async Task Submit()
+    {
+        if (await session!.SubmitAsync() is { } id) await OnSubmitted.InvokeAsync(id);
+    }
+}

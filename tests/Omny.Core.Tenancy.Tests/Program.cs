@@ -103,6 +103,71 @@ await Check("one scope can customize a route only once", () =>
     return Task.CompletedTask;
 });
 
+await Check("role holders are listed once and stay within their tenant", async () =>
+{
+    var holder = new TenantSubject("https://issuer.example.test", "holder");
+    var roles = new TenantRoleAssignments([
+        new("first", holder, ["editor", "reviewer"]),
+        new("first", new(holder.Issuer, "reader"), ["reader"]),
+        new("second", new(holder.Issuer, "other"), ["editor"])]);
+    var found = await roles.FindSubjectsAsync(new Tenant("first"), ["editor", "reviewer"], default);
+    Equal(1, found.Count);
+    Equal(holder, found[0]);
+});
+
+await Check("a request loads each value once and the shared cache serves later requests", async () =>
+{
+    var store = new MemoryCacheStore();
+    var inner = new CountingRoles();
+    var roles = new CachedTenantRoles(inner, inner, inner, inner, new TenantCache(store));
+    var subject = new TenantSubject("https://issuer.example.test", "member");
+    var tenant = new Tenant("club");
+    inner.Roles = ["staff"];
+    using (RequestCache.Begin())
+    {
+        await roles.FindRolesAsync(tenant, subject, default);
+        await roles.FindRolesAsync(tenant, subject, default);
+    }
+    using (RequestCache.Begin())
+        Equal("staff", (await roles.FindRolesAsync(tenant, subject, default))![0]);
+    Equal(1, inner.Loads);
+    Equal(2, store.Reads);
+
+    using (RequestCache.Begin())
+    {
+        await roles.FindRolesAsync(tenant, subject, default);
+        await roles.AssignRoleAsync(tenant, subject, "admin", default);
+        Equal("admin", (await roles.FindRolesAsync(tenant, subject, default))![0]);
+    }
+    Equal(2, inner.Loads);
+});
+
+await Check("a load that started before a change cannot put the old value back", async () =>
+{
+    var store = new MemoryCacheStore();
+    var cache = new TenantCache(store);
+    var release = new TaskCompletionSource<Tenant?>();
+    var slow = cache.GetAsync<Tenant>("key", TimeSpan.FromMinutes(1), TestJson.Default.Tenant,
+        async () => await release.Task, default).AsTask();
+    await cache.ChangeAsync("key", () => ValueTask.CompletedTask, default);
+    release.SetResult(new Tenant("old"));
+    await slow;
+    var current = await cache.GetAsync<Tenant>("key", TimeSpan.FromMinutes(1), TestJson.Default.Tenant,
+        () => ValueTask.FromResult<Tenant?>(new Tenant("new")), default);
+    Equal("new", current!.Id);
+});
+
+await Check("an unreadable cache loads from the source and an unreachable one stops a change", async () =>
+{
+    var cache = new TenantCache(new MemoryCacheStore { Unavailable = true });
+    var tenant = await cache.GetAsync<Tenant>("key", TimeSpan.FromMinutes(1), TestJson.Default.Tenant,
+        () => ValueTask.FromResult<Tenant?>(new Tenant("club")), default);
+    Equal("club", tenant!.Id);
+    var changed = false;
+    await Throws<IOException>(async () => await cache.ChangeAsync("key", () => { changed = true; return ValueTask.CompletedTask; }, default));
+    Equal(false, changed);
+});
+
 Console.WriteLine($"PASS {passed} tenancy contract checks");
 return;
 
@@ -157,4 +222,61 @@ sealed class FailingRuleStore : ITenantRuleStore<string>
 {
     public ValueTask<IReadOnlyList<TenantRule<string>>> ReadAsync(Tenant tenant, CancellationToken cancellationToken) =>
         ValueTask.FromException<IReadOnlyList<TenantRule<string>>>(new InvalidOperationException("store unavailable"));
+}
+
+[System.Text.Json.Serialization.JsonSerializable(typeof(Tenant))]
+sealed partial class TestJson : System.Text.Json.Serialization.JsonSerializerContext;
+
+sealed class MemoryCacheStore : ITenantCacheStore
+{
+    private readonly Dictionary<string, (string? Value, string Version)> items = [];
+    public bool Unavailable { get; init; }
+    public int Reads { get; private set; }
+
+    public ValueTask<TenantCacheRead?> ReadAsync(string key, CancellationToken cancellationToken)
+    {
+        Reads++;
+        if (Unavailable) return ValueTask.FromResult<TenantCacheRead?>(null);
+        var found = items.TryGetValue(key, out var item);
+        return ValueTask.FromResult<TenantCacheRead?>(found ? new(item.Value, item.Version) : new(null, null));
+    }
+
+    public ValueTask FillAsync(string key, string value, string? version, TimeSpan lifetime, CancellationToken cancellationToken)
+    {
+        if ((items.TryGetValue(key, out var item) ? item.Version : null) == version)
+            items[key] = (value, Guid.NewGuid().ToString());
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask InvalidateAsync(string key, CancellationToken cancellationToken)
+    {
+        if (Unavailable) throw new IOException("The cache is unreachable.");
+        items[key] = (null, Guid.NewGuid().ToString());
+        return ValueTask.CompletedTask;
+    }
+}
+
+sealed class CountingRoles : ITenantRoleAssignments, ITenantRoleManagement, ITenantRolePermissions, ITenantRoleDirectory
+{
+    public string[] Roles { get; set; } = [];
+    public int Loads { get; private set; }
+
+    public ValueTask<IReadOnlyList<string>?> FindRolesAsync(Tenant tenant, TenantSubject subject, CancellationToken cancellationToken)
+    {
+        Loads++;
+        return ValueTask.FromResult<IReadOnlyList<string>?>(Roles);
+    }
+
+    public ValueTask AssignRoleAsync(Tenant tenant, TenantSubject subject, string role, CancellationToken cancellationToken)
+    {
+        Roles = [role];
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask RemoveRoleAsync(Tenant tenant, TenantSubject subject, string role, CancellationToken cancellationToken) =>
+        ValueTask.CompletedTask;
+    public ValueTask<IReadOnlySet<string>?> FindPermissionsAsync(Tenant tenant, string role, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<IReadOnlySet<string>?>(null);
+    public ValueTask<IReadOnlyList<TenantSubject>> FindSubjectsAsync(Tenant tenant, IReadOnlyList<string> roles,
+        CancellationToken cancellationToken) => ValueTask.FromResult<IReadOnlyList<TenantSubject>>([]);
 }

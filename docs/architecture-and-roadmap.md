@@ -55,6 +55,9 @@
 | **Core / Gen** | `Omny.Core.Generators` | Roslyn incremental generator for `[WebApi]` route maps, event subscriptions, and named event constants. Emits reflection-free, AOT-safe code. | 
 | **Core / Gen** | `Omny.Core.Routing` | Reusable route-tree/template logic and independent routing test suite. | 
 | **Core / Gen** | `Omny.Core.Events.Sql` | Generic SQL-backed outbox orchestration over `ITransactionalSql`. | 
+| **Features** | `Omny.Core.Forms` | Versioned form contract, conditions, validation, edit rules, service, HTTP client and UI state. No web or UI dependency, so backends and WebAssembly share it. See [forms](forms.md). | 
+| **Features** | `Omny.Core.Forms.Web` | Maps form routes onto `IHttpEndpoints`, for any host. | 
+| **Features** | `Omny.Core.Forms.Blazor` | Form and form editor components for Blazor WebAssembly. | 
 | **Adapters** | `Omny.Core.Sql.Dapper` | PostgreSQL `ISql` executor (with `Dapper.AOT`) plus PostgreSQL tenant and browser-session adapters. Designed to allow parallel D1/Hyperdrive implementations in the future. | 
 | **Adapters** | `Omny.Core.Events.Postgres` | PostgreSQL outbox claim SQL (`FOR UPDATE SKIP LOCKED`). Boundary: owns only irreducible SQL dialect behavior. | 
 | **Adapters** | `Omny.Core.Events.Sqs` | AWS SQS transport and Lambda outbox recovery signal parsing. | 
@@ -70,6 +73,8 @@
 | Path | Role & Architectural Notes | 
 | ----- | ----- | 
 | `src/omny-typescript` | npm package providing TS tenant scope resolution, API dispatch, C# WASM plugin host bindings, time-zone helpers, and browser session contracts interoperable with C#. | 
+| `src/omny-forms` | npm package with the TypeScript form contract and rules, plus optional `/server` and `/react` entry points. `tests/forms/conformance.json` holds it and `Omny.Core.Forms` to the same behavior. |
+| `samples/Forms` | Program registration sample: TypeScript and C# backends, each usable with the React or Blazor frontend. |
 | `samples/Api` | Portable domain/application library (visits, scheduling, SQL statements, event handlers, migrations) shared across multiple host runtimes. | 
 | `samples/ApiHost` | Thin ASP.NET Core executable referencing `Omny.Core.AspNet.Hosting` and `samples/Api`. | 
 | `samples/Worker` | SharpFlare Worker/WASM executable running `samples/Api` against Cloudflare D1 (validates AOT/WASM portability). | 

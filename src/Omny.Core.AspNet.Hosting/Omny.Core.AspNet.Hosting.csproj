@@ -9,6 +9,7 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Omny.Core.AspNet/Omny.Core.AspNet.csproj" />
+    <ProjectReference Include="../Omny.Core.Caching.DynamoDb/Omny.Core.Caching.DynamoDb.csproj" />
     <ProjectReference Include="../Omny.Core.Telemetry/Omny.Core.Telemetry.csproj" />
     <ProjectReference Include="../Omny.Core.Sql.Dapper/Omny.Core.Sql.Dapper.csproj" />
     <ProjectReference Include="../Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />

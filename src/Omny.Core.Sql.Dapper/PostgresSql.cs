@@ -33,6 +33,7 @@ public sealed class PostgresSql(TenantDatabases databases) : ITransactionalSql
     private static async ValueTask<int> ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction,
         SqlStatement statement, CancellationToken token)
     {
+        using var activity = SqlTracing.Start("postgresql", statement);
         await using var command = CreateCommand(connection, transaction, statement);
         return await command.ExecuteNonQueryAsync(token);
     }
@@ -40,12 +41,14 @@ public sealed class PostgresSql(TenantDatabases databases) : ITransactionalSql
     private static async ValueTask<IReadOnlyList<T>> QueryAsync<T>(NpgsqlConnection connection, NpgsqlTransaction? transaction,
         SqlStatement statement, Func<ISqlRow, T> map, CancellationToken token)
     {
+        using var activity = SqlTracing.Start("postgresql", statement);
         await using var command = CreateCommand(connection, transaction, statement);
         await using var reader = await command.ExecuteReaderAsync(token);
         var result = new List<T>();
         var row = new Row(reader);
         while (await reader.ReadAsync(token))
             result.Add(map(row));
+        activity.SetReturnedRows(result.Count);
         return result;
     }
 

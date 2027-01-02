@@ -1,0 +1,51 @@
+@page "/programs/{Id}/registrations"
+@inject FormClient Client
+
+<h1>Registrations</h1>
+@if (error is not null)
+{
+    <p role="alert">@error</p>
+}
+@if (submissions is { Count: 0 })
+{
+    <p>No registrations yet.</p>
+}
+@foreach (var submission in submissions ?? [])
+{
+    <article @key="submission.Id">
+        <p class="omny-version">Form version @submission.Version</p>
+        <dl>
+            @foreach (var field in forms[submission.Version].Fields.Where(field => field.Type != FormFieldTypes.Content))
+            {
+                <dt>@field.Label</dt>
+                <dd>@Show(submission.Answers.GetValueOrDefault(field.Id))</dd>
+            }
+        </dl>
+    </article>
+}
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+
+    private readonly Dictionary<int, FormDefinition> forms = [];
+    private IReadOnlyList<FormSubmission>? submissions;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var received = await Client.SubmissionsAsync(Id);
+            // Each registration is shown with the version of the form that it answered.
+            foreach (var version in received.Select(submission => submission.Version).Distinct())
+                forms[version] = await Client.FindAsync(Id, version) ?? throw new HttpRequestException("The form version is missing.");
+            submissions = received;
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not load registrations.";
+        }
+    }
+
+    private static string Show(FormValue? value) => value?.Checked is { } isChecked ? (isChecked ? "Yes" : "No") : value?.Text ?? "—";
+}

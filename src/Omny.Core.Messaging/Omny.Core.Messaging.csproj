@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Omny.Core.Email/Omny.Core.Email.csproj" />
+    <ProjectReference Include="../Omny.Core.Events.Abstractions/Omny.Core.Events.Abstractions.csproj" />
+    <ProjectReference Include="../Omny.Core.Events.Sql/Omny.Core.Events.Sql.csproj" />
+    <ProjectReference Include="../Omny.Core.Sql.Abstractions/Omny.Core.Sql.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

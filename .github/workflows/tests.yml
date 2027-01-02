@@ -26,18 +26,50 @@ jobs:
       - run: dotnet run --project tests/Omny.Core.Email.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.Aspire.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.Csv.Tests --no-build
+      - run: dotnet run --project tests/Omny.Core.AspNet.Hosting.Tests --no-build
+      - run: node --test tools/trace-audit/tests/*.test.mjs
+      - run: dotnet run --project tests/Omny.Core.Forms.Tests --no-build
       - run: npm ci --prefix deploy
       - run: npm run typecheck --prefix deploy
       - run: npm test --prefix deploy
       - run: npm ci --prefix src/omny-typescript
       - run: npm test --prefix src/omny-typescript
       - run: npm run build --prefix src/omny-typescript
+      - run: npm ci --prefix src/omny-forms
+      - run: npm test --prefix src/omny-forms
+      - run: npm run build --prefix src/omny-forms
       - run: node --test samples/Pwa/tests/*.test.mjs
       - run: npm ci --prefix src/omny-playwright
       - run: npm run typecheck --prefix src/omny-playwright
       - run: npx playwright install --with-deps chromium
         working-directory: src/omny-playwright
       - run: npm test --prefix src/omny-playwright
+
+  forms-sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix samples/Forms/React
+      - run: npm run build --prefix samples/Forms/React
+      - run: dotnet publish samples/Forms/Blazor -c Release
+      - run: dotnet build samples/Forms/CSharp -c Release
+      - run: npm ci --prefix tests/e2e
+      - run: npx --prefix tests/e2e playwright install --with-deps chromium
+      - run: npm run test:forms --prefix tests/e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: forms-sample-diagnostics
+          path: tests/e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   sharpflare:
     runs-on: ubuntu-latest

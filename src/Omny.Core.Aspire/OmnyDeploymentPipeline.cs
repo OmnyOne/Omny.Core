@@ -25,6 +25,7 @@ internal sealed class OmnyDeploymentResource(
     public string AppHostDirectory { get; } = appHostDirectory;
     public double TraceSamplingRate { get; } = traceSamplingRate;
     public PostgresOptions? Postgres { get; } = postgres;
+    public bool CacheTable { get; init; }
 }
 
 internal static class OmnyDeploymentPipeline
@@ -55,7 +56,8 @@ internal static class OmnyDeploymentPipeline
         OmnyApplicationDefinition[] applications,
         string appHostDirectory,
         double traceSamplingRate,
-        PostgresOptions? postgres)
+        PostgresOptions? postgres,
+        bool cacheTable = false)
     {
         var profile = ResolveProfile(definition.Profile, builder.Configuration[ProfileSetting]);
         var databaseMode = ResolveDatabaseMode(definition.DatabaseMode, profile, definition.Target);
@@ -102,7 +104,8 @@ internal static class OmnyDeploymentPipeline
             throw new ArgumentException("EventBackend requires a deployment database.", nameof(definition));
 
         var resource = new OmnyDeploymentResource($"{applicationName}-deployment", applicationName,
-            definition, applications, appHostDirectory, traceSamplingRate, postgres, profile, databaseMode);
+            definition, applications, appHostDirectory, traceSamplingRate, postgres, profile, databaseMode)
+            { CacheTable = cacheTable };
         var publishStep = $"{applicationName}-publish-deployment-assets";
         var previewStep = $"{applicationName}-deployment-preview";
         var deployStep = $"{applicationName}-deployment-apply";
@@ -221,7 +224,7 @@ internal static class OmnyDeploymentPipeline
             resource.Definition.EmailFrom, resource.Definition.EmailRegion, resource.Definition.AlertEmail,
             ManifestName(resource.Profile), resource.Definition.PublicDomain,
             resource.Definition.Dns.ToString().ToLowerInvariant(), resource.Definition.DisplayName,
-            resource.Definition.SignUp.ToString().ToLowerInvariant(), resource.Definition.LoginTheme);
+            resource.Definition.SignUp.ToString().ToLowerInvariant(), resource.Definition.LoginTheme, resource.CacheTable);
         var manifestPath = Path.Combine(outputRoot, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
@@ -351,7 +354,7 @@ internal static class OmnyDeploymentPipeline
         Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts,
         string IdentityMode, string? CognitoDomainPrefix, string Architecture, string? EventBackend,
         string? EmailFrom, string? EmailRegion, string? AlertEmail, string Profile, string? PublicDomain, string Dns,
-        string? DisplayName, string SignUp, OmnyLoginTheme? LoginTheme);
+        string? DisplayName, string SignUp, OmnyLoginTheme? LoginTheme, bool CacheTable);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 

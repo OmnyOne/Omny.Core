@@ -1,0 +1,74 @@
+@page "/"
+@inject HttpClient Api
+@inject NavigationManager Navigation
+
+<h1>Programs</h1>
+@foreach (var program in programs)
+{
+    <article @key="program.Id">
+        <h2>@program.Name</h2>
+        <p class="links">
+            <a href="@($"/programs/{program.Id}/register")">Register</a>
+            <a href="@($"/programs/{program.Id}/form")">Edit form</a>
+            <a href="@($"/programs/{program.Id}/registrations")">Registrations</a>
+        </p>
+    </article>
+}
+<form @onsubmit="Create">
+    <h2>New program</h2>
+    <label>Program name <input type="text" @bind="name" @bind:event="oninput" /></label>
+    <fieldset class="sessions">
+        <legend>Sessions</legend>
+        @foreach (var session in sessions)
+        {
+            <div class="session" @key="session">
+                <label>Age group <input type="text" @bind="session.AgeGroup" @bind:event="oninput" /></label>
+                <label>Location <input type="text" @bind="session.Location" @bind:event="oninput" /></label>
+                <label>Time <input type="text" @bind="session.Time" @bind:event="oninput" /></label>
+            </div>
+        }
+        <button type="button" @onclick="() => sessions.Add(new())">Add session</button>
+    </fieldset>
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    <button type="submit">Create program</button>
+</form>
+
+@code {
+    private readonly List<SessionInput> sessions = [new()];
+    private ProgramSummary[] programs = [];
+    private string name = "";
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            programs = JsonSerializer.Deserialize(await Api.GetStringAsync("api/programs"), SampleJson.Default.ProgramSummaryArray) ?? [];
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not load programs.";
+        }
+    }
+
+    private async Task Create()
+    {
+        try
+        {
+            var body = JsonSerializer.Serialize(new ProgramInput(name, sessions), SampleJson.Default.ProgramInput);
+            using var response = await Api.PostAsync("api/programs", new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+            var content = await response.Content.ReadAsStringAsync();
+            if (response.IsSuccessStatusCode)
+                Navigation.NavigateTo($"/programs/{JsonSerializer.Deserialize(content, SampleJson.Default.ProgramSummary)!.Id}/form");
+            else
+                error = content;
+        }
+        catch (HttpRequestException)
+        {
+            error = "Could not create the program.";
+        }
+    }
+}

@@ -4,7 +4,7 @@ using Omny.Core.Tenancy;
 namespace Omny.Core.Sql.Dapper;
 
 public sealed class PostgresTenantConfiguration(ISql sql) : ITenantDefinitions, ITenantRoleAssignments,
-    ITenantRolePermissions, ITenantRoleManagement
+    ITenantRolePermissions, ITenantRoleManagement, ITenantRoleDirectory
 {
     private static readonly Tenant Configuration = new("");
 
@@ -37,6 +37,17 @@ public sealed class PostgresTenantConfiguration(ISql sql) : ITenantDefinitions, 
             """, new("id", tenant.Id), new("issuer", subject.Issuer), new("subject", subject.Subject)),
             row => row.GetString(0), cancellationToken);
         return matches.Count == 0 ? null : matches.Where(role => role.Length > 0).ToArray();
+    }
+
+    public async ValueTask<IReadOnlyList<TenantSubject>> FindSubjectsAsync(Tenant tenant, IReadOnlyList<string> roles,
+        CancellationToken cancellationToken)
+    {
+        if (roles.Count == 0) return [];
+        var names = string.Join(", ", roles.Select((_, index) => "@role" + index));
+        return await sql.QueryAsync(Configuration, new(
+            $"SELECT DISTINCT issuer, subject FROM omny_tenant_roles WHERE tenant_id = @id AND role IN ({names})",
+            [new("id", tenant.Id), .. roles.Select((role, index) => new SqlParameter("role" + index, role))]),
+            row => new TenantSubject(row.GetString(0), row.GetString(1)), cancellationToken);
     }
 
     public async ValueTask<IReadOnlySet<string>?> FindPermissionsAsync(Tenant tenant, string role,

@@ -6,6 +6,13 @@ public interface ITenantRoleAssignments
     ValueTask<IReadOnlyList<string>?> FindRolesAsync(Tenant tenant, TenantSubject subject, CancellationToken cancellationToken);
 }
 
+/// <summary>Lists who holds roles, so that a check over many members takes one lookup.</summary>
+public interface ITenantRoleDirectory
+{
+    ValueTask<IReadOnlyList<TenantSubject>> FindSubjectsAsync(Tenant tenant, IReadOnlyList<string> roles,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>Mutates persisted tenant role assignments. Product services must authorize callers before invoking it.</summary>
 public interface ITenantRoleManagement
 {
@@ -15,7 +22,8 @@ public interface ITenantRoleManagement
 
 public sealed record TenantRoleAssignment(string TenantId, TenantSubject Subject, IReadOnlyList<string> Roles);
 
-public sealed class TenantRoleAssignments(IEnumerable<TenantRoleAssignment> assignments) : ITenantRoleAssignments
+public sealed class TenantRoleAssignments(IEnumerable<TenantRoleAssignment> assignments) : ITenantRoleAssignments,
+    ITenantRoleDirectory
 {
     private readonly Dictionary<(string, TenantSubject), IReadOnlyList<string>> roles =
         assignments.ToDictionary(assignment => (assignment.TenantId, assignment.Subject),
@@ -23,6 +31,11 @@ public sealed class TenantRoleAssignments(IEnumerable<TenantRoleAssignment> assi
 
     public ValueTask<IReadOnlyList<string>?> FindRolesAsync(Tenant tenant, TenantSubject subject, CancellationToken cancellationToken) =>
         ValueTask.FromResult(roles.GetValueOrDefault((tenant.Id, subject)));
+
+    public ValueTask<IReadOnlyList<TenantSubject>> FindSubjectsAsync(Tenant tenant, IReadOnlyList<string> wanted,
+        CancellationToken cancellationToken) => ValueTask.FromResult<IReadOnlyList<TenantSubject>>(roles
+            .Where(entry => entry.Key.Item1 == tenant.Id && entry.Value.Intersect(wanted, StringComparer.Ordinal).Any())
+            .Select(entry => entry.Key.Item2).ToArray());
 }
 
 public interface ITenantRolePermissions
