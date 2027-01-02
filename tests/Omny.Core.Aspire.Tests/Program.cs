@@ -25,6 +25,9 @@ Console.WriteLine("PASS cross-compile plan");
 var emulated = Plan(OmnyDeploymentArchitecture.Arm64, other);
 Check(emulated.Length == 1 && Has(emulated[0], "--platform", "linux/arm64")
     && emulated[0].Arguments.Contains("/workspace/application/src/Api/Api.csproj"), "Other hosts do not build in the target container.");
+var armLinux = Plan(OmnyDeploymentArchitecture.Arm64, new NativeBuildHost(false, "/usr/share/dotnet", "/home/build/.nuget/packages", "1001:1001"));
+Check(Has(armLinux[0], "--user", "1001:1001") && Has(armLinux[0], "--env", "HOME=/tmp"),
+    "A Linux host's container build writes files as another user.");
 Console.WriteLine("PASS container build plan");
 
 Check(OmnyDeploymentPipeline.ResolveProfile(null, null) == OmnyDeploymentProfile.Standard
