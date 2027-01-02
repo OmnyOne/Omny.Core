@@ -42,8 +42,8 @@ internal static class NativeBuild
     private const string Arm64Image =
         "ghcr.io/omnyone/omny-native-cross@sha256:c851fd6f44c5fccd5ab003890c75c42600d583304a5cffc463a92a252c85ee58";
     private const string CrossImage = "ghcr.io/omnyone/omny-native-cross";
-    private const string CrossArm64Digest = "sha256:2b22b8cd5ec0346b99edfd4c5241491c00c53293af0b16ee5fb97c9fe4697a85";
-    private const string CrossX64Digest = "sha256:4c346e74d2db77acc554bebfede03a33252729adde1b4762f6fb04f77b301eeb";
+    private const string CrossArm64Digest = "sha256:f7ff09e1f30cbfafc213e5508eeb37707091ad3e414b1b997eb5ad43e077cbae";
+    private const string CrossX64Digest = "sha256:68804b971361e294d70d2f3695ffbe05d7107336f81c59fc8bd94bc5a273e9d9";
 
     public static OmnyDeploymentArchitecture ResolveArchitecture(OmnyDeploymentArchitecture requested,
         OmnyDeploymentTarget target, NativeBuildHost host) =>
