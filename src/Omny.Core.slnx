@@ -24,6 +24,8 @@
   <Project Path="Omny.Core.Caching.DynamoDb/Omny.Core.Caching.DynamoDb.csproj" />
     <Project Path="Omny.Core.Messaging/Omny.Core.Messaging.csproj" />
   <Project Path="Omny.Core.Csv/Omny.Core.Csv.csproj" />
+  <Project Path="Omny.Core.Payments/Omny.Core.Payments.csproj" />
+  <Project Path="../tests/Omny.Core.Payments.Tests/Omny.Core.Payments.Tests.csproj" />
   <Project Path="../tests/Omny.Core.Csv.Tests/Omny.Core.Csv.Tests.csproj" />
   <Project Path="Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
   <Project Path="Omny.Core.Forms/Omny.Core.Forms.csproj" />

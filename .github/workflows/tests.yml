@@ -26,6 +26,7 @@ jobs:
       - run: dotnet run --project tests/Omny.Core.Email.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.Aspire.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.Csv.Tests --no-build
+      - run: dotnet run --project tests/Omny.Core.Payments.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.AspNet.Hosting.Tests --no-build
       - run: node --test tools/trace-audit/tests/*.test.mjs
       - run: dotnet run --project tests/Omny.Core.Forms.Tests --no-build

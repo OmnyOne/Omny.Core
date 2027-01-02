@@ -16,7 +16,7 @@ namespace Omny.Core.AspNet;
 
 public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITenantOidcProvider oidc,
     BrowserSessions sessions, ApiTenantAuthentication authenticateBearer, IHttpClientFactory clients,
-    bool allowLoopbackHttp = false, bool requireVerifiedEmail = false)
+    bool allowLoopbackHttp = false, bool requireVerifiedEmail = false, IVerifiedEmails? verifiedEmails = null)
 {
     public const string StateCookieName = "__Host-omny_oidc_state";
     public const string RefreshCookieName = "__Secure-omny_oidc_refresh";
@@ -227,11 +227,14 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
-        if (requireVerifiedEmail && !HasVerifiedEmail(response.IdToken, document.Issuer, ClientId(configuration), identity.Subject.Subject))
+        var email = VerifiedEmail(response.IdToken, document.Issuer, ClientId(configuration), identity.Subject.Subject);
+        if (requireVerifiedEmail && email is null)
         {
             await ProblemAsync(context, StatusCodes.Status403Forbidden, "Confirm your email address first, and then sign in again.");
             return;
         }
+        if (email is not null && verifiedEmails is not null)
+            await verifiedEmails.SaveAsync(identity.Subject, email, context.RequestAborted);
 
         var scope = new SessionScope(tenant.Id, TenantDirectory.Normalize(context.Request.Host.Host));
         if (BrowserSessions.ReadCookie(context.Request.Headers.Cookie) is { } old)
@@ -246,9 +249,12 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
     }
 
     // The token comes straight from the provider over TLS, so OpenID Connect lets these checks replace its signature.
-    internal static bool HasVerifiedEmail(string? idToken, string issuer, string clientId, string subject)
+    internal static bool HasVerifiedEmail(string? idToken, string issuer, string clientId, string subject) =>
+        VerifiedEmail(idToken, issuer, clientId, subject) is not null;
+
+    internal static string? VerifiedEmail(string? idToken, string issuer, string clientId, string subject)
     {
-        if (idToken?.Split('.') is not [_, var payload, _]) return false;
+        if (idToken?.Split('.') is not [_, var payload, _]) return null;
         try
         {
             using var json = JsonDocument.Parse(Base64UrlDecode(payload));
@@ -257,14 +263,15 @@ public sealed partial class BrowserOidcEndpoints(ITenantDirectory tenants, ITena
                 && claims.TryGetProperty("aud", out var audience) && (audience.ValueKind == JsonValueKind.Array
                     ? audience.EnumerateArray().Any(item => item.ValueEquals(clientId))
                     : audience.ValueKind == JsonValueKind.String && audience.ValueEquals(clientId))
-                && ReadString(claims, "email") is { Length: > 0 }
+                && ReadString(claims, "email") is { Length: > 0 } email
                 // Some providers send text instead of a boolean.
                 && claims.TryGetProperty("email_verified", out var verified)
-                && (verified.ValueKind == JsonValueKind.True || verified.ValueKind == JsonValueKind.String && verified.ValueEquals("true"));
+                && (verified.ValueKind == JsonValueKind.True || verified.ValueKind == JsonValueKind.String && verified.ValueEquals("true"))
+            ? email : null;
         }
         catch (Exception exception) when (exception is FormatException or JsonException or InvalidOperationException)
         {
-            return false;
+            return null;
         }
     }
 

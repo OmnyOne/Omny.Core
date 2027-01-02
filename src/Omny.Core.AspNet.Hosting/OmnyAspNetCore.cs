@@ -24,6 +24,7 @@ using Omny.Core.Events.Lambda;
 using Omny.Core.Events.Postgres;
 using Omny.Core.Events.Sql;
 using Omny.Core.Events.Sqs;
+using Omny.Core.Payments;
 using Omny.Core.Sql;
 using Omny.Core.Sql.Dapper;
 using Omny.Core.Telemetry;
@@ -148,7 +149,12 @@ public static class OmnyAspNetCore
                 provider.GetRequiredService<ITenantOidcProvider>(), allowLoopback,
                 provider.GetRequiredService<IHttpClientFactory>().CreateClient("omny-oidc")),
             clients: provider.GetRequiredService<IHttpClientFactory>(), allowLoopbackHttp: allowLoopback,
-            requireVerifiedEmail: options.RequireVerifiedEmail));
+            requireVerifiedEmail: options.RequireVerifiedEmail,
+            verifiedEmails: options.RecordVerifiedEmails ? provider.GetRequiredService<IVerifiedEmails>() : null));
+        services.TryAddSingleton<IVerifiedEmails>(provider =>
+            new PostgresVerifiedEmails(provider.GetRequiredService<OmnyConfigurationDatabase>().Sql));
+        services.TryAddSingleton<IPaymentProvider>(_ => PaymentProviders.Create(name => config[name],
+            new HttpClient { Timeout = TimeSpan.FromSeconds(10) }));
         services.TryAddSingleton(provider =>
         {
             var tenants = provider.GetRequiredService<ITenantDirectory>();

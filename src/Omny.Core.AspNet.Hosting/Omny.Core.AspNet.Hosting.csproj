@@ -17,5 +17,6 @@
     <ProjectReference Include="../Omny.Core.Email.Ses/Omny.Core.Email.Ses.csproj" />
     <ProjectReference Include="../Omny.Core.Tenancy.Cognito/Omny.Core.Tenancy.Cognito.csproj" />
     <ProjectReference Include="../Omny.Core.Events.Sqs/Omny.Core.Events.Sqs.csproj" />
+    <ProjectReference Include="../Omny.Core.Payments/Omny.Core.Payments.csproj" />
   </ItemGroup>
 </Project>

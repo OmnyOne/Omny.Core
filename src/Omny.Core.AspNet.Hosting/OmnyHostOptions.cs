@@ -20,6 +20,11 @@ public sealed class OmnyAspNetCoreOptions
     /// provider then has to send the <c>email_verified</c> claim in its ID token.
     /// </summary>
     public bool RequireVerifiedEmail { get; set; }
+    /// <summary>
+    /// Keep each person's verified address for <see cref="Omny.Core.Tenancy.IVerifiedEmails"/>. The platform database
+    /// then needs the <c>omny_verified_emails</c> table.
+    /// </summary>
+    public bool RecordVerifiedEmails { get; set; }
 }
 
 public delegate DurableEventHandlers OmnyEventHandlers(IServiceProvider services, ISql transaction);
