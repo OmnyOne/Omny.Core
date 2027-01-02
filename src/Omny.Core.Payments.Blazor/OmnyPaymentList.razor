@@ -1,0 +1,72 @@
+@inject HttpClient Http
+
+<div class="omny-payment-list">
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    else if (payments is null)
+    {
+        <p role="status">Loading payments…</p>
+    }
+    else if (payments.Count == 0)
+    {
+        <p>No online payments yet.</p>
+    }
+    else
+    {
+        <table data-testid="payment-list">
+            <thead><tr><th scope="col">Date</th><th scope="col">For</th><th scope="col">Amount</th><th scope="col">Status</th></tr></thead>
+            <tbody>
+                @foreach (var payment in payments)
+                {
+                    <tr data-testid="payment-row" @key="payment.Id">
+                        <td>@payment.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</td>
+                        <td>@payment.Description</td>
+                        <td>@(new Money(payment.Amount, payment.Currency))</td>
+                        <td>
+                            @payment.Status
+                            @if (payment.Issue is not null)
+                            {
+                                <br /><small>@payment.Issue</small>
+                            }
+                            @if (payment.Status is PaymentStatuses.Capturing)
+                            {
+                                <button type="button" @onclick="() => CheckAsync(payment.Id)">Check</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    /// <summary>Lists every payment to the tenant instead of the caller's own.</summary>
+    [Parameter] public bool Everyone { get; set; }
+
+    private IReadOnlyList<PaymentView>? payments;
+    private string? error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    public async Task LoadAsync()
+    {
+        var client = new PaymentClient(Http);
+        try
+        {
+            payments = Everyone ? await client.AllAsync() : await client.MineAsync();
+            error = null;
+        }
+        catch (PaymentRequestException exception) { error = exception.Message; }
+        catch (HttpRequestException) { error = "The server could not be reached."; }
+    }
+
+    private async Task CheckAsync(Guid id)
+    {
+        try { await new PaymentClient(Http).CompleteAsync(id); }
+        catch (PaymentRequestException exception) { error = exception.Message; return; }
+        await LoadAsync();
+    }
+}

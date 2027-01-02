@@ -121,6 +121,10 @@ jobs:
           exit 1
       - name: Verify transactions, recovery and SQS routing
         run: dotnet run --project samples/Api.Tests
+      - name: Verify payments
+        run: dotnet run --project tests/Omny.Core.Payments.Tests
+        env:
+          OMNY_TEST_DATABASE: Host=localhost;Port=5432;Database=omny_tests;Username=postgres;Password=postgres
 
   samples:
     runs-on: ubuntu-latest

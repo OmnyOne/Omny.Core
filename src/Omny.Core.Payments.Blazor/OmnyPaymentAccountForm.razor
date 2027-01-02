@@ -1,0 +1,119 @@
+@inject HttpClient Http
+@inject NavigationManager Navigation
+
+<div class="omny-payment-account" data-testid="payment-account">
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    @if (message is not null)
+    {
+        <p role="status" data-testid="payment-account-saved">@message</p>
+    }
+    @if (account is null)
+    {
+        @if (error is null)
+        {
+            <p role="status">Loading payment settings…</p>
+        }
+    }
+    else if (!account.Configurable)
+    {
+        <p>Online payments cannot be set up here.</p>
+    }
+    else if (account.Unavailable is not null)
+    {
+        <p>@account.Unavailable</p>
+    }
+    else
+    {
+        <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <label for="payment-environment">PayPal environment</label>
+            <select id="payment-environment" data-testid="payment-environment" @bind="environment">
+                @foreach (var item in account.Environments)
+                {
+                    <option value="@item">@(item == PaymentEnvironments.Live ? "Live (real money)" : "Sandbox (test money)")</option>
+                }
+            </select>
+            <label for="payment-client-id">Client ID</label>
+            <input id="payment-client-id" data-testid="payment-client-id" @bind="clientId" autocomplete="off" required />
+            <label for="payment-client-secret">Client secret</label>
+            <input id="payment-client-secret" data-testid="payment-client-secret" type="password" @bind="clientSecret"
+                   autocomplete="new-password" placeholder="@(account.Configured ? "Saved. Leave empty to keep it." : "")" />
+            <label for="payment-currency">Currency</label>
+            <input id="payment-currency" data-testid="payment-currency" @bind="currency" maxlength="3" required />
+            <label for="payment-webhook-id">Webhook ID</label>
+            <input id="payment-webhook-id" data-testid="payment-webhook-id" @bind="webhookId" autocomplete="off" />
+            <p>
+                <small>
+                    In the PayPal developer dashboard, add a webhook for
+                    <code data-testid="payment-webhook-url">@WebhookUrl</code>
+                    and enter its ID here. Refunds and payments that finish later arrive this way.
+                </small>
+            </p>
+            <label><input type="checkbox" data-testid="payment-enabled" @bind="enabled" /> Accept online payments</label>
+            <button type="submit" data-testid="payment-account-save" disabled="@busy">@(busy ? "Checking…" : "Save")</button>
+            @if (account.Configured)
+            {
+                <button type="button" data-testid="payment-account-remove" disabled="@busy" @onclick="RemoveAsync">Remove</button>
+            }
+        </form>
+    }
+</div>
+
+@code {
+    /// <summary>Runs after the account is saved or removed.</summary>
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private PaymentAccountView? account;
+    private string environment = PaymentEnvironments.Sandbox;
+    private string currency = "USD";
+    private string clientId = "";
+    private string clientSecret = "";
+    private string webhookId = "";
+    private bool enabled = true;
+    private bool busy;
+    private string? error;
+    private string? message;
+
+    private string WebhookUrl => Navigation.ToAbsoluteUri(account!.WebhookPath).AbsoluteUri;
+
+    protected override Task OnInitializedAsync() => RunAsync(async client => Show(await client.AccountAsync()));
+
+    private Task SaveAsync() => RunAsync(async client =>
+    {
+        Show(await client.SaveAccountAsync(new(account!.Provider, environment, currency, clientId,
+            string.IsNullOrEmpty(clientSecret) ? null : clientSecret, webhookId, enabled)));
+        message = "Payment settings saved.";
+        await Changed.InvokeAsync();
+    });
+
+    private Task RemoveAsync() => RunAsync(async client =>
+    {
+        await client.RemoveAccountAsync();
+        Show(await client.AccountAsync());
+        message = "Payment settings removed.";
+        await Changed.InvokeAsync();
+    });
+
+    private void Show(PaymentAccountView view)
+    {
+        account = view;
+        environment = view.Environment;
+        currency = view.Currency;
+        clientId = view.ClientId;
+        clientSecret = "";
+        webhookId = view.WebhookId;
+        enabled = !view.Configured || view.Enabled;
+    }
+
+    private async Task RunAsync(Func<PaymentClient, Task> work)
+    {
+        busy = true;
+        error = message = null;
+        try { await work(new PaymentClient(Http)); }
+        catch (PaymentRequestException exception) { error = exception.Message; }
+        catch (HttpRequestException) { error = "The server could not be reached."; }
+        finally { busy = false; }
+    }
+}
