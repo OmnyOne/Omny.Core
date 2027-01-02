@@ -58,6 +58,8 @@ A function URL is public, like an API Gateway endpoint. CloudFront adds the orig
 
 `DatabaseMode.Neon` needs no private network. Set `NEON_API_KEY` and `OMNY_NEON_ORG_ID`. `OMNY_NEON_PROJECT` defaults to the application name and `OMNY_NEON_REGION_ID` to `aws-<region>`. `OMNY_NEON_PG_VERSION` defaults to 19, the same major version that Aspire runs locally. Neon cannot upgrade a project in place, so changing the version later replaces the database; move the data first. Functions connect over TLS through Neon's pooler and run outside a VPC. The database resource is protected, so a stack cannot delete it until `protectNeonProject` is set to `false`.
 
+A second stack can run on a copy of the first one's data. Give it the same `OMNY_NEON_PROJECT` and set `OMNY_NEON_PARENT_BRANCH_ID` to the branch to copy. Core branches once, when the stack is created; restore the branch from its parent to refresh the copy. Set `OMNY_DEPLOY_APPLICATION_EMAIL=off` so that the copy cannot email the people in the data. The application then gets no sender and cannot add sign-in accounts, while Cognito still sends sign-in codes.
+
 Set `AlertEmail` to send alarms to an address through SNS; AWS first emails it a confirmation link. CloudWatch's free allowance covers ten standard alarms per account. With `minimum-cost` and low traffic, S3 storage and requests are what remains outside the free allowances.
 
 ### Email
