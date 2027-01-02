@@ -25,16 +25,24 @@ Console.WriteLine("PASS cross-compile plan");
 var emulated = Plan(OmnyDeploymentArchitecture.Arm64, other);
 Check(emulated.Length == 1 && Has(emulated[0], "--platform", "linux/arm64")
     && emulated[0].Arguments.Contains("/workspace/application/src/Api/Api.csproj"), "Other hosts do not build in the target container.");
-var armLinux = Plan(OmnyDeploymentArchitecture.Arm64, new NativeBuildHost(false, "/usr/share/dotnet", "/home/build/.nuget/packages", "1001:1001"));
-Check(Has(armLinux[0], "--user", "1001:1001") && Has(armLinux[0], "--env", "HOME=/tmp"),
+var x64OnArm = Plan(OmnyDeploymentArchitecture.X64, new NativeBuildHost(false, "/usr/share/dotnet", "/home/build/.nuget/packages", "1001:1001", true));
+Check(Has(x64OnArm[0], "--user", "1001:1001") && Has(x64OnArm[0], "--env", "HOME=/tmp"),
     "A Linux host's container build writes files as another user.");
 Console.WriteLine("PASS container build plan");
+
+var armLinux = new NativeBuildHost(false, "/usr/share/dotnet", "/home/build/.nuget/packages", "1001:1001", true);
+var direct = Plan(OmnyDeploymentArchitecture.Arm64, armLinux);
+Check(direct.Length == 2 && direct[0].Arguments[0] == "restore" && direct[1].Arguments.Contains("--no-restore")
+    && Has(direct[1], "--platform", "linux/arm64") && Has(direct[1], "--network", "none") && Has(direct[1], "--user", "1001:1001")
+    && !direct[1].Arguments.Any(argument => argument.Contains("SysRoot") || argument.Contains("llvm-objcopy")),
+    "An ARM64 Linux host does not compile with its own SDK and no cross-compiler.");
+Console.WriteLine("PASS ARM64 host plan");
 
 // Concurrent builds share referenced projects, so every command must keep its intermediate files to itself.
 Check(cross.All(command => Has(command, "--artifacts-path", "/work/app/artifacts/build/api"))
     && Has(emulated[0], "--artifacts-path", "/workspace/application/artifacts/build/api"),
     "A backend build shares intermediate directories with other builds.");
-foreach (var host in new[] { linux, other })
+foreach (var host in new[] { linux, other, armLinux })
 {
     var pulled = NativeBuild.PullCommand(OmnyDeploymentArchitecture.Arm64, host).Arguments[^1];
     Check(Plan(OmnyDeploymentArchitecture.Arm64, host)[^1].Arguments.Contains(pulled),
