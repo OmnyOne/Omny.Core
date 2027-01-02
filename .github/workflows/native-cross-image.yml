@@ -1,0 +1,45 @@
+name: Native cross-compile image
+
+# Publishes the trimmed images that deployments compile in. Run it again to pick up Microsoft's updates.
+on:
+  push:
+    paths:
+      - deploy/native-cross/**
+      - .github/workflows/native-cross-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: arm64
+            source: mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net10.0-cross-arm64@sha256:d177ceef473879e961ca9b33bc797f012941cade934146b0f19f682b2013794d
+          - architecture: x64
+            source: mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net10.0-cross-amd64@sha256:c919cc2b6229e52951407e404c7e371473ae0f99214641b0e9312c950dadf4d6
+    env:
+      IMAGE: ghcr.io/omnyone/omny-native-cross:${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the trimmed image
+        run: >-
+          docker build --tag "$IMAGE" --build-arg SOURCE=${{ matrix.source }}
+          --build-arg ROOTFS=${{ matrix.architecture }} deploy/native-cross
+      - name: Check that it builds what the full image builds
+        run: deploy/native-cross/verify.sh ${{ matrix.architecture }} ${{ matrix.source }} "$IMAGE"
+      - name: Publish
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE"
+          echo "\`$(docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}')\`" >> "$GITHUB_STEP_SUMMARY"
+          docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}'
