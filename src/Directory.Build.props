@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <PackageProjectUrl>https://github.com/alamarre/Omny.Core</PackageProjectUrl>
+    <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryUrl>https://github.com/alamarre/Omny.Core</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

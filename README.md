@@ -80,3 +80,9 @@ Use `aspire do <application>-deployment-preview --apphost <path>` to preview, `a
 - [Pulumi deployment and artifact setup](docs/deployment.md)
 
 See the [platform roadmap](docs/roadmap.md) for tenant customization, planned work, and open decisions.
+
+## License
+
+Copyright (C) 2026-2027 Al Lamarre
+
+Omny.Core is free software, licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). It comes with no warranty. Third-party dependencies keep their own licenses.
