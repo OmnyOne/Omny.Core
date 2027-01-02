@@ -27,6 +27,18 @@ Check(emulated.Length == 1 && Has(emulated[0], "--platform", "linux/arm64")
     && emulated[0].Arguments.Contains("/workspace/application/src/Api/Api.csproj"), "Other hosts do not build in the target container.");
 Console.WriteLine("PASS container build plan");
 
+// Concurrent builds share referenced projects, so every command must keep its intermediate files to itself.
+Check(cross.All(command => Has(command, "--artifacts-path", "/work/app/artifacts/build/api"))
+    && Has(emulated[0], "--artifacts-path", "/workspace/application/artifacts/build/api"),
+    "A backend build shares intermediate directories with other builds.");
+foreach (var host in new[] { linux, other })
+{
+    var pulled = NativeBuild.PullCommand(OmnyDeploymentArchitecture.Arm64, host).Arguments[^1];
+    Check(Plan(OmnyDeploymentArchitecture.Arm64, host)[^1].Arguments.Contains(pulled),
+        "The pulled image is not the one the build runs.");
+}
+Console.WriteLine("PASS concurrent build plan");
+
 Check(OmnyDeploymentPipeline.ResolveProfile(null, null) == OmnyDeploymentProfile.Standard
     && OmnyDeploymentPipeline.ResolveProfile(null, "Minimum-Cost") == OmnyDeploymentProfile.MinimumCost
     && OmnyDeploymentPipeline.ResolveProfile(OmnyDeploymentProfile.Standard, "minimum-cost") == OmnyDeploymentProfile.Standard,
@@ -48,7 +60,8 @@ static OmnyDeploymentDatabaseMode Database(OmnyDeploymentDatabaseMode? configure
     OmnyDeploymentTarget target) => OmnyDeploymentPipeline.ResolveDatabaseMode(configured, profile, target);
 
 static NativeBuildCommand[] Plan(OmnyDeploymentArchitecture architecture, NativeBuildHost host) =>
-    NativeBuild.Commands("/work/app/src/Api/Api.csproj", "/work/app/artifacts/api", "/work/app", "/work/core", architecture, true, host).ToArray();
+    NativeBuild.Commands("/work/app/src/Api/Api.csproj", "/work/app/artifacts/api", "/work/app/artifacts/build/api",
+        "/work/app", "/work/core", architecture, true, host).ToArray();
 
 static bool Has(NativeBuildCommand command, string option, string value) =>
     command.Arguments.Zip(command.Arguments.Skip(1)).Contains((option, value));

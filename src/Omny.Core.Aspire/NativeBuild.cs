@@ -43,8 +43,28 @@ internal static class NativeBuild
         : target == OmnyDeploymentTarget.Floci && host.LinuxX64 ? OmnyDeploymentArchitecture.X64
         : OmnyDeploymentArchitecture.Arm64;
 
-    public static IEnumerable<NativeBuildCommand> Commands(string project, string output, string applicationRoot,
-        string coreRoot, OmnyDeploymentArchitecture architecture, bool invariantGlobalization, NativeBuildHost host)
+    private static string Image(OmnyDeploymentArchitecture architecture, NativeBuildHost host)
+    {
+        var arm = architecture == OmnyDeploymentArchitecture.Arm64;
+        return host.LinuxX64 ? $"{CrossImage}-{(arm ? "arm64" : "amd64")}" : $"{LambdaImage}-{(arm ? "arm64" : "x86_64")}";
+    }
+
+    private static string Platform(OmnyDeploymentArchitecture architecture, NativeBuildHost host) =>
+        !host.LinuxX64 && architecture == OmnyDeploymentArchitecture.Arm64 ? "linux/arm64" : "linux/amd64";
+
+    /// <summary>Finds an image that the machine already has, which needs no network access.</summary>
+    public static NativeBuildCommand FindImageCommand(OmnyDeploymentArchitecture architecture, NativeBuildHost host) =>
+        new($"Look for the {architecture} build image.", "docker",
+            ["image", "ls", "--quiet", Image(architecture, host)]);
+
+    /// <summary>Downloads the build image, so that it arrives while the host restores and publishes.</summary>
+    public static NativeBuildCommand PullCommand(OmnyDeploymentArchitecture architecture, NativeBuildHost host) =>
+        new($"Pull the {architecture} build image.", "docker",
+            ["pull", "--quiet", "--platform", Platform(architecture, host), Image(architecture, host)]);
+
+    /// <param name="intermediate">Holds obj and bin files, so that concurrent builds of shared projects stay apart.</param>
+    public static IEnumerable<NativeBuildCommand> Commands(string project, string output, string intermediate,
+        string applicationRoot, string coreRoot, OmnyDeploymentArchitecture architecture, bool invariantGlobalization, NativeBuildHost host)
     {
         var arm = architecture == OmnyDeploymentArchitecture.Arm64;
         var runtime = arm ? "linux-arm64" : "linux-x64";
@@ -57,18 +77,18 @@ internal static class NativeBuild
             string Mounted(string path) =>
                 $"{application}/{Path.GetRelativePath(applicationRoot, path).Replace(Path.DirectorySeparatorChar, '/')}";
             yield return new($"Build {architecture} Native AOT backend", "docker", [
-                "run", "--rm", "--platform", arm ? "linux/arm64" : "linux/amd64",
+                "run", "--rm", "--platform", Platform(architecture, host),
                 "--volume", $"{applicationRoot}:{application}", "--volume", $"{coreRoot}:{core}",
                 "--workdir", application, "--env", $"OMNY_CORE_ROOT={core}", "--env", "DOTNET_CLI_HOME=/tmp/dotnet-cli",
-                $"{LambdaImage}-{(arm ? "arm64" : "x86_64")}",
+                Image(architecture, host),
                 "dotnet", "publish", Mounted(project), "--configuration", "Release", .. settings,
-                "-p:StripSymbols=true", "--output", Mounted(output)]);
+                "-p:StripSymbols=true", "--output", Mounted(output), "--artifacts-path", Mounted(intermediate)]);
             yield break;
         }
 
         // Restore on the host and keep every path identical in the container, which then needs no network access.
         yield return new($"Restore {architecture} Native AOT backend", "dotnet",
-            ["restore", project, .. settings, "-p:Configuration=Release"],
+            ["restore", project, .. settings, "-p:Configuration=Release", "--artifacts-path", intermediate],
             new Dictionary<string, string?> { ["OMNY_CORE_ROOT"] = coreRoot });
         var mounts = new[] { applicationRoot, coreRoot, host.PackagesRoot }.Distinct(StringComparer.Ordinal)
             .SelectMany(path => new[] { "--volume", $"{path}:{path}" });
@@ -79,9 +99,9 @@ internal static class NativeBuild
             "--workdir", applicationRoot, "--env", $"OMNY_CORE_ROOT={coreRoot}", "--env", "DOTNET_CLI_HOME=/tmp/dotnet-cli",
             // The host user has no home directory in the image, and .NET keeps its lock files there.
             "--env", "HOME=/tmp", "--env", $"NUGET_PACKAGES={host.PackagesRoot}",
-            $"{CrossImage}-{(arm ? "arm64" : "amd64")}",
+            Image(architecture, host),
             $"{host.DotnetRoot}/dotnet", "publish", project, "--no-restore", "--configuration", "Release", .. settings,
             "-p:StripSymbols=true", $"-p:SysRoot=/crossrootfs/{(arm ? "arm64" : "x64")}", "-p:LinkerFlavor=lld",
-            "-p:ObjCopyName=llvm-objcopy", "--output", output]);
+            "-p:ObjCopyName=llvm-objcopy", "--output", output, "--artifacts-path", intermediate]);
     }
 }
