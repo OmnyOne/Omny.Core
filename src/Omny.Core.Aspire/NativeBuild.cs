@@ -78,6 +78,8 @@ internal static class NativeBuild
                 $"{application}/{Path.GetRelativePath(applicationRoot, path).Replace(Path.DirectorySeparatorChar, '/')}";
             yield return new($"Build {architecture} Native AOT backend", "docker", [
                 "run", "--rm", "--platform", Platform(architecture, host),
+                // Without this, a Linux host gets output owned by root, which the publish step cannot change.
+                .. host.User is { } owner ? new[] { "--user", owner, "--env", "HOME=/tmp" } : [],
                 "--volume", $"{applicationRoot}:{application}", "--volume", $"{coreRoot}:{core}",
                 "--workdir", application, "--env", $"OMNY_CORE_ROOT={core}", "--env", "DOTNET_CLI_HOME=/tmp/dotnet-cli",
                 Image(architecture, host),
