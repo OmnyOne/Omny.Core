@@ -30,7 +30,9 @@ The `floci` target routes the AWS provider to the local Floci endpoint and refre
 
 ### Lambda architecture and build hosts
 
-`Architecture` selects ARM64 or x64. The default is ARM64, except for a Floci deployment from a Linux x64 host, which uses x64 so that Lambda containers run without CPU emulation. Linux x64 hosts, including common CI runners, restore on the host and cross-compile in Microsoft's public .NET build image against an older glibc; the compile step has no network access. Other hosts compile inside the AWS build image for the target architecture. Both paths produce a `bootstrap` executable for `provided.al2023`.
+`Architecture` selects ARM64 or x64. The default is ARM64, except for a Floci deployment from a Linux x64 host, which uses x64 so that Lambda containers run without CPU emulation. Linux x64 hosts, including common CI runners, restore on the host and cross-compile against an older glibc in a trimmed copy of Microsoft's .NET build image, which holds only clang, lld, llvm-objcopy and the target's root file system; the compile step has no network access. Other hosts compile inside the AWS build image for the target architecture. Both paths produce a `bootstrap` executable for `provided.al2023`.
+
+The `native-cross-image.yml` workflow builds the trimmed images from [deploy/native-cross](../deploy/native-cross), checks that each produces the same binary as its source image, and publishes them to `ghcr.io/omnyone/omny-native-cross`. Deployments pin them by digest. To take Microsoft's updates, change the source digests in the workflow, run it, and copy the published digests into `NativeBuild.cs`.
 
 ### Background events
 

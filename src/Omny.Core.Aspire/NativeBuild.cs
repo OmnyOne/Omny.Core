@@ -35,7 +35,10 @@ internal sealed record NativeBuildHost(bool LinuxX64, string DotnetRoot, string 
 internal static class NativeBuild
 {
     private const string LambdaImage = "public.ecr.aws/sam/build-dotnet10:latest";
-    private const string CrossImage = "mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net10.0-cross";
+    // Trimmed from Microsoft's cross-compile images by .github/workflows/native-cross-image.yml.
+    private const string CrossImage = "ghcr.io/omnyone/omny-native-cross";
+    private const string CrossArm64Digest = "sha256:2b22b8cd5ec0346b99edfd4c5241491c00c53293af0b16ee5fb97c9fe4697a85";
+    private const string CrossX64Digest = "sha256:4c346e74d2db77acc554bebfede03a33252729adde1b4762f6fb04f77b301eeb";
 
     public static OmnyDeploymentArchitecture ResolveArchitecture(OmnyDeploymentArchitecture requested,
         OmnyDeploymentTarget target, NativeBuildHost host) =>
@@ -46,7 +49,7 @@ internal static class NativeBuild
     private static string Image(OmnyDeploymentArchitecture architecture, NativeBuildHost host)
     {
         var arm = architecture == OmnyDeploymentArchitecture.Arm64;
-        return host.LinuxX64 ? $"{CrossImage}-{(arm ? "arm64" : "amd64")}" : $"{LambdaImage}-{(arm ? "arm64" : "x86_64")}";
+        return host.LinuxX64 ? $"{CrossImage}@{(arm ? CrossArm64Digest : CrossX64Digest)}" : $"{LambdaImage}-{(arm ? "arm64" : "x86_64")}";
     }
 
     private static string Platform(OmnyDeploymentArchitecture architecture, NativeBuildHost host) =>
