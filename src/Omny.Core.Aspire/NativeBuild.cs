@@ -6,7 +6,8 @@ internal sealed record NativeBuildCommand(string Description, string FileName, s
     IReadOnlyDictionary<string, string?>? Environment = null);
 
 /// <summary>The build machine facts that decide how a Lambda binary is compiled.</summary>
-internal sealed record NativeBuildHost(bool LinuxX64, string DotnetRoot, string PackagesRoot, string? User)
+internal sealed record NativeBuildHost(bool LinuxX64, string DotnetRoot, string PackagesRoot, string? User,
+    bool LinuxArm64 = false)
 {
     public static NativeBuildHost Current()
     {
@@ -17,7 +18,8 @@ internal sealed record NativeBuildHost(bool LinuxX64, string DotnetRoot, string 
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget/packages");
         var linux = OperatingSystem.IsLinux();
         return new(linux && RuntimeInformation.OSArchitecture == Architecture.X64, dotnet, packages,
-            linux ? $"{GetEffectiveUserId()}:{GetEffectiveGroupId()}" : null);
+            linux ? $"{GetEffectiveUserId()}:{GetEffectiveGroupId()}" : null,
+            linux && RuntimeInformation.OSArchitecture == Architecture.Arm64);
     }
 
     [DllImport("libc", EntryPoint = "geteuid")]
@@ -28,14 +30,17 @@ internal sealed record NativeBuildHost(bool LinuxX64, string DotnetRoot, string 
 }
 
 /// <summary>
-/// Plans Native AOT builds for the Lambda OS. Most hosts compile inside the AWS build image for the target
-/// architecture. Linux x64 hosts, including common CI runners, cross-compile against an older glibc instead,
-/// so they need neither ARM64 emulation nor a second SDK.
+/// Plans Native AOT builds for the Lambda OS. Linux hosts, including common CI runners, restore themselves and
+/// compile with their own SDK in a small image: x64 hosts cross-compile against an older glibc, and ARM64 hosts
+/// compile for ARM64 on the Lambda OS. Other builds run inside the AWS build image for the target architecture.
 /// </summary>
 internal static class NativeBuild
 {
     private const string LambdaImage = "public.ecr.aws/sam/build-dotnet10:latest";
     // Trimmed from Microsoft's cross-compile images by .github/workflows/native-cross-image.yml.
+    // Built by .github/workflows/native-arm64-image.yml.
+    private const string Arm64Image =
+        "ghcr.io/omnyone/omny-native-cross@sha256:c851fd6f44c5fccd5ab003890c75c42600d583304a5cffc463a92a252c85ee58";
     private const string CrossImage = "ghcr.io/omnyone/omny-native-cross";
     private const string CrossArm64Digest = "sha256:2b22b8cd5ec0346b99edfd4c5241491c00c53293af0b16ee5fb97c9fe4697a85";
     private const string CrossX64Digest = "sha256:4c346e74d2db77acc554bebfede03a33252729adde1b4762f6fb04f77b301eeb";
@@ -46,9 +51,14 @@ internal static class NativeBuild
         : target == OmnyDeploymentTarget.Floci && host.LinuxX64 ? OmnyDeploymentArchitecture.X64
         : OmnyDeploymentArchitecture.Arm64;
 
+    /// <summary>An ARM64 Linux host builds for its own architecture, with no cross-compiler.</summary>
+    private static bool Direct(OmnyDeploymentArchitecture architecture, NativeBuildHost host) =>
+        host.LinuxArm64 && architecture == OmnyDeploymentArchitecture.Arm64;
+
     private static string Image(OmnyDeploymentArchitecture architecture, NativeBuildHost host)
     {
         var arm = architecture == OmnyDeploymentArchitecture.Arm64;
+        if (Direct(architecture, host)) return Arm64Image;
         return host.LinuxX64 ? $"{CrossImage}@{(arm ? CrossArm64Digest : CrossX64Digest)}" : $"{LambdaImage}-{(arm ? "arm64" : "x86_64")}";
     }
 
@@ -73,7 +83,8 @@ internal static class NativeBuild
         var runtime = arm ? "linux-arm64" : "linux-x64";
         string[] settings = ["--runtime", runtime, "-p:SelfContained=true", "-p:PublishAot=true",
             $"-p:InvariantGlobalization={(invariantGlobalization ? "true" : "false")}"];
-        if (!host.LinuxX64)
+        var direct = Direct(architecture, host);
+        if (!host.LinuxX64 && !direct)
         {
             const string application = "/workspace/application";
             const string core = "/workspace/core";
@@ -97,8 +108,10 @@ internal static class NativeBuild
             new Dictionary<string, string?> { ["OMNY_CORE_ROOT"] = coreRoot });
         var mounts = new[] { applicationRoot, coreRoot, host.PackagesRoot }.Distinct(StringComparer.Ordinal)
             .SelectMany(path => new[] { "--volume", $"{path}:{path}" });
-        yield return new($"Cross-compile {architecture} Native AOT backend", "docker", [
-            "run", "--rm", "--platform", "linux/amd64", "--network", "none",
+        string[] cross = direct ? [] : [$"-p:SysRoot=/crossrootfs/{(arm ? "arm64" : "x64")}", "-p:LinkerFlavor=lld",
+            "-p:ObjCopyName=llvm-objcopy"];
+        yield return new($"{(direct ? "Compile" : "Cross-compile")} {architecture} Native AOT backend", "docker", [
+            "run", "--rm", "--platform", Platform(architecture, host), "--network", "none",
             .. host.User is { } user ? new[] { "--user", user } : [],
             .. mounts, "--volume", $"{host.DotnetRoot}:{host.DotnetRoot}:ro",
             "--workdir", applicationRoot, "--env", $"OMNY_CORE_ROOT={coreRoot}", "--env", "DOTNET_CLI_HOME=/tmp/dotnet-cli",
@@ -106,7 +119,6 @@ internal static class NativeBuild
             "--env", "HOME=/tmp", "--env", $"NUGET_PACKAGES={host.PackagesRoot}",
             Image(architecture, host),
             $"{host.DotnetRoot}/dotnet", "publish", project, "--no-restore", "--configuration", "Release", .. settings,
-            "-p:StripSymbols=true", $"-p:SysRoot=/crossrootfs/{(arm ? "arm64" : "x64")}", "-p:LinkerFlavor=lld",
-            "-p:ObjCopyName=llvm-objcopy", "--output", output, "--artifacts-path", intermediate]);
+            "-p:StripSymbols=true", .. cross, "--output", output, "--artifacts-path", intermediate]);
     }
 }
