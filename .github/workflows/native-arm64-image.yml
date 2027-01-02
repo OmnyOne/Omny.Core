@@ -1,0 +1,54 @@
+name: Native ARM64 build image
+
+# Publishes the image that ARM64 Linux hosts compile in. Run it again to pick up Amazon Linux updates.
+on:
+  push:
+    paths:
+      - deploy/native-arm64/**
+      - deploy/native-cross/verify.sh
+      - .github/workflows/native-arm64-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/omnyone/omny-native-cross:al2023-arm64
+  REFERENCE: public.ecr.aws/sam/build-dotnet10@sha256:641fea74b4ba879d624a58bb9b58835f325ac02e14d6dfe64aec1bbe436afc53
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the image
+        run: docker build --tag "$IMAGE" deploy/native-arm64
+      - name: Check that it builds what AWS's build image builds
+        run: deploy/native-cross/verify.sh arm64 "$REFERENCE" "$IMAGE"
+      - name: Publish
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE"
+          docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}'
+
+  # On a fresh runner, as a deployment would.
+  download:
+    needs: image
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        image: [reference, published]
+    steps:
+      - name: Time the download
+        run: |
+          image="$IMAGE"
+          if [ "${{ matrix.image }}" = reference ]; then image="$REFERENCE"; fi
+          start=$(date +%s)
+          docker pull --quiet "$image"
+          echo "${{ matrix.image }} downloaded in $(($(date +%s) - start))s"
+          docker image ls "${image%@*}"
