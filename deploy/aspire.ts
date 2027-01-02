@@ -129,6 +129,8 @@ const neonDatabase = manifest.DatabaseMode === "neon" ? new NeonDatabase(`${appN
     regionId: process.env.OMNY_NEON_REGION_ID ?? `aws-${region}`,
     projectName: process.env.OMNY_NEON_PROJECT ?? appName,
     branchName: stackName,
+    // A stack that starts from another stack's data branches from it. Unset, the branch starts from the project's default.
+    parentBranchId: process.env.OMNY_NEON_PARENT_BRANCH_ID || undefined,
     databaseName: "neondb",
     roleName: "neondb_owner",
     pgVersion: Number(process.env.OMNY_NEON_PG_VERSION ?? defaultNeonPgVersion),
@@ -140,6 +142,8 @@ const neonDatabase = manifest.DatabaseMode === "neon" ? new NeonDatabase(`${appN
     deleteProjectOnDestroy: true
 }, { protect: config.getBoolean("protectNeonProject") ?? true }) : undefined;
 const managedIdentity = manifest.IdentityMode === "managed";
+// A copy of real data must not write to the people in it. Sign-in codes still arrive, because Cognito sends those.
+const applicationEmail = process.env.OMNY_DEPLOY_APPLICATION_EMAIL === "off" ? undefined : manifest.EmailFrom;
 const dnsZone = target === "aws" && manifest.PublicDomain && manifest.Dns === "cloudflare"
     ? { apiToken: required("CLOUDFLARE_API_TOKEN"), zoneId: required("CLOUDFLARE_ZONE_ID") }
     : undefined;
@@ -212,8 +216,8 @@ const cachePolicy = cacheTable && pulumi.jsonStringify({ Version: "2012-10-17", 
 
 // SES reports bounces and complaints to the default event bus in its own region, which is where the rule has to be.
 const emailRegion = manifest.EmailRegion ?? region;
-const emailFeedback = !!(manifest.EmailFrom && target === "aws" && manifest.EventBackend && emailRegion === region);
-if (manifest.EmailFrom && target === "aws" && manifest.EventBackend && !emailFeedback)
+const emailFeedback = !!(applicationEmail && target === "aws" && manifest.EventBackend && emailRegion === region);
+if (applicationEmail && target === "aws" && manifest.EventBackend && !emailFeedback)
     pulumi.log.warn(`Email bounces are not recorded: SES is in ${emailRegion} and the application is in ${region}.`);
 const emailEvents = emailFeedback ? new aws.sesv2.ConfigurationSet(name("email"), {
     configurationSetName: `${appName}-${stackName}-email`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 64),
@@ -414,7 +418,7 @@ function createBackend(backend: DeploymentBackend) {
         environment.OMNY_OIDC_LOGIN_URL = cognito.loginUrl;
         environment.OMNY_OIDC_LOGOUT_URL = pulumi.interpolate`https://${publicDomain}/auth/oidc/signed-out`;
         // The application adds invited people to this pool. They sign in with a code, so email has to work.
-        if (manifest.EmailFrom) environment.OMNY_USER_POOL_ID = cognito.pool.id;
+        if (applicationEmail) environment.OMNY_USER_POOL_ID = cognito.pool.id;
         if (bootstrapToken) environment.OMNY_INITIAL_TENANT_BOOTSTRAP_TOKEN = bootstrapToken;
     }
     if (managedDatabase) {
@@ -433,8 +437,8 @@ function createBackend(backend: DeploymentBackend) {
             throw new Error(`Backend environment '${key}' references missing host variable '${sourceName}'.`);
         environment[key] = pulumi.secret(value);
     }
-    if (manifest.EmailFrom) {
-        environment.OMNY_EMAIL_FROM = manifest.EmailFrom;
+    if (applicationEmail) {
+        environment.OMNY_EMAIL_FROM = applicationEmail;
         environment.OMNY_EMAIL_REGION = manifest.EmailRegion ?? region;
     }
     if (emailEvents) environment.OMNY_EMAIL_CONFIGURATION_SET = emailEvents.configurationSetName;
@@ -445,9 +449,9 @@ function createBackend(backend: DeploymentBackend) {
     const tags = { application: appName, managedBy: "omny-core-aspire", target };
     const code = uploadPackage(safe, resolve(backend.ArtifactDirectory));
     const layers = collectorLayer ? [collectorLayer] : [];
-    const emailPolicy = manifest.EmailFrom && target === "aws" ? sendEmailPolicy(manifest.EmailFrom) : undefined;
+    const emailPolicy = applicationEmail && target === "aws" ? sendEmailPolicy(applicationEmail) : undefined;
     if (emailPolicy) new aws.iam.RolePolicy(name(`${safe}-email`), { role: role.id, policy: emailPolicy }, { provider });
-    const accountsPolicy = cognito && manifest.EmailFrom ? pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+    const accountsPolicy = cognito && applicationEmail ? pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
         Effect: "Allow", Action: "cognito-idp:AdminCreateUser", Resource: cognito.pool.arn
     }] }) : undefined;
     if (accountsPolicy) new aws.iam.RolePolicy(name(`${safe}-accounts`), { role: role.id, policy: accountsPolicy }, { provider });
