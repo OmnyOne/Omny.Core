@@ -18,7 +18,9 @@
   <Project Path="Omny.Core.Events.Postgres/Omny.Core.Events.Postgres.csproj" />
   <Project Path="Omny.Core.Events.Lambda/Omny.Core.Events.Lambda.csproj" />
   <Project Path="Omny.Core.Email/Omny.Core.Email.csproj" />
+  <Project Path="Omny.Core.CustomDomains/Omny.Core.CustomDomains.csproj" />
   <Project Path="Omny.Core.Email.Ses/Omny.Core.Email.Ses.csproj" />
+  <Project Path="../tests/Omny.Core.CustomDomains.Tests/Omny.Core.CustomDomains.Tests.csproj" />
   <Project Path="../tests/Omny.Core.Email.Tests/Omny.Core.Email.Tests.csproj" />
   <Project Path="../tests/Omny.Core.Aspire.Tests/Omny.Core.Aspire.Tests.csproj" />
   <Project Path="Omny.Core.Caching.DynamoDb/Omny.Core.Caching.DynamoDb.csproj" />

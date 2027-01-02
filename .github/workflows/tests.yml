@@ -24,6 +24,7 @@ jobs:
       - run: dotnet run --project tests/Omny.Core.Tenancy.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.AspNet.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.Email.Tests --no-build
+      - run: dotnet run --project tests/Omny.Core.CustomDomains.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.Aspire.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.Csv.Tests --no-build
       - run: dotnet run --project tests/Omny.Core.AspNet.Hosting.Tests --no-build

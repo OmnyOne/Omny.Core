@@ -26,6 +26,7 @@ internal sealed class OmnyDeploymentResource(
     public double TraceSamplingRate { get; } = traceSamplingRate;
     public PostgresOptions? Postgres { get; } = postgres;
     public bool CacheTable { get; init; }
+    public bool CustomDomains { get; init; }
 }
 
 internal static class OmnyDeploymentPipeline
@@ -38,6 +39,16 @@ internal static class OmnyDeploymentPipeline
             null or "" or "standard" => OmnyDeploymentProfile.Standard,
             "minimum-cost" => OmnyDeploymentProfile.MinimumCost,
             _ => throw new ArgumentException($"Unsupported {ProfileSetting} '{setting}'. Use 'standard' or 'minimum-cost'.")
+        };
+
+    public const string CustomDomainsSetting = "OMNY_DEPLOY_CUSTOM_DOMAINS";
+
+    public static bool ResolveCustomDomains(bool? configured, string? setting) =>
+        configured ?? setting?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "off" or "false" => false,
+            "on" or "true" => true,
+            _ => throw new ArgumentException($"Unsupported {CustomDomainsSetting} '{setting}'. Use 'on' or 'off'.")
         };
 
     public static OmnyDeploymentDatabaseMode ResolveDatabaseMode(OmnyDeploymentDatabaseMode? configured,
@@ -105,7 +116,8 @@ internal static class OmnyDeploymentPipeline
 
         var resource = new OmnyDeploymentResource($"{applicationName}-deployment", applicationName,
             definition, applications, appHostDirectory, traceSamplingRate, postgres, profile, databaseMode)
-            { CacheTable = cacheTable };
+            { CacheTable = cacheTable,
+                CustomDomains = ResolveCustomDomains(definition.CustomDomains, builder.Configuration[CustomDomainsSetting]) };
         var publishStep = $"{applicationName}-publish-deployment-assets";
         var previewStep = $"{applicationName}-deployment-preview";
         var deployStep = $"{applicationName}-deployment-apply";
@@ -308,7 +320,8 @@ internal static class OmnyDeploymentPipeline
             resource.Definition.EmailFrom, resource.Definition.EmailRegion, resource.Definition.AlertEmail,
             ManifestName(resource.Profile), resource.Definition.PublicDomain,
             resource.Definition.Dns.ToString().ToLowerInvariant(), resource.Definition.DisplayName,
-            resource.Definition.SignUp.ToString().ToLowerInvariant(), resource.Definition.LoginTheme, resource.CacheTable);
+            resource.Definition.SignUp.ToString().ToLowerInvariant(), resource.Definition.LoginTheme, resource.CacheTable,
+            resource.CustomDomains);
         var manifestPath = Path.Combine(paths.Output, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
@@ -438,7 +451,7 @@ internal static class OmnyDeploymentPipeline
         Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts,
         string IdentityMode, string? CognitoDomainPrefix, string Architecture, string? EventBackend,
         string? EmailFrom, string? EmailRegion, string? AlertEmail, string Profile, string? PublicDomain, string Dns,
-        string? DisplayName, string SignUp, OmnyLoginTheme? LoginTheme, bool CacheTable);
+        string? DisplayName, string SignUp, OmnyLoginTheme? LoginTheme, bool CacheTable, bool CustomDomains);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 

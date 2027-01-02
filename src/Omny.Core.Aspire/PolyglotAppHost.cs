@@ -136,6 +136,11 @@ public sealed class OmnyDeploymentDefinition
     /// <c>CLOUDFLARE_ZONE_ID</c> in the environment that deploys.
     /// </summary>
     public OmnyDeploymentDns Dns { get; init; } = OmnyDeploymentDns.Manual;
+    /// <summary>
+    /// Also creates a CloudFront SaaS Manager distribution, so that the application can serve domains that its customers
+    /// bring. Unset, OMNY_DEPLOY_CUSTOM_DOMAINS decides, and it is off by default. Only AWS deployments have it.
+    /// </summary>
+    public bool? CustomDomains { get; init; }
     public string Region { get; init; } = "ca-central-1";
     public string ApplicationRoot { get; init; } = "";
     public string CoreRoot { get; init; } = "";

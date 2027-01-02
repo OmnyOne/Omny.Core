@@ -50,6 +50,10 @@ foreach (var host in new[] { linux, other, armLinux })
 }
 Console.WriteLine("PASS concurrent build plan");
 
+Check(!OmnyDeploymentPipeline.ResolveCustomDomains(null, null) && !OmnyDeploymentPipeline.ResolveCustomDomains(null, "")
+    && OmnyDeploymentPipeline.ResolveCustomDomains(null, "On") && OmnyDeploymentPipeline.ResolveCustomDomains(null, "true")
+    && !OmnyDeploymentPipeline.ResolveCustomDomains(false, "on"),
+    "Custom domains are off unless the consumer or OMNY_DEPLOY_CUSTOM_DOMAINS turns them on.");
 Check(OmnyDeploymentPipeline.ResolveProfile(null, null) == OmnyDeploymentProfile.Standard
     && OmnyDeploymentPipeline.ResolveProfile(null, "Minimum-Cost") == OmnyDeploymentProfile.MinimumCost
     && OmnyDeploymentPipeline.ResolveProfile(OmnyDeploymentProfile.Standard, "minimum-cost") == OmnyDeploymentProfile.Standard,

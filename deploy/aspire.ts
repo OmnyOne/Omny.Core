@@ -5,6 +5,7 @@ import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import { uiCacheControl } from "./cache.ts";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
+import { addCustomDomainDistribution, publishCustomDomains } from "./custom-domains.ts";
 import { addCognitoApplication, generateCognitoDomainPrefix, socialProviders, type LoginTheme } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
 import { checkCloudflareNames } from "./cloudflare-dns.ts";
@@ -46,6 +47,7 @@ type DeploymentManifest = {
     SignUp?: "open" | "invitation";
     LoginTheme?: LoginTheme;
     CacheTable?: boolean;
+    CustomDomains?: boolean;
 };
 
 const manifestPath = required("OMNY_DEPLOY_MANIFEST");
@@ -234,6 +236,10 @@ if (emailEvents) new aws.sesv2.ConfigurationSetEventDestination(name("email-feed
     }
 }, { provider });
 
+// Emulators have no SaaS Manager, and no public DNS to prove a domain with.
+const customDomains = target === "aws" && !!manifest.CustomDomains;
+const customDomainParameter = `/omny/custom-domains/${appName}-${stackName}`;
+const backendRoles: aws.iam.Role[] = [];
 const backendResources = manifest.Backends.map(backend => createBackend(backend));
 const apiRoutes = manifest.Routes.filter(route => !route.Frontend);
 const originByBackend = new Map(backendResources.map(item => [item.name, item]));
@@ -292,41 +298,51 @@ const origins = [
 const providerDriftPaths = cloudFrontProviderDriftPaths(origins, target);
 
 const cacheDisabled = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
+const defaultCacheBehavior = {
+    targetOriginId: "ui",
+    viewerProtocolPolicy: "redirect-to-https",
+    allowedMethods: ["GET", "HEAD", "OPTIONS"],
+    cachedMethods: ["GET", "HEAD"],
+    compress: true,
+    cachePolicyId: cacheDisabled,
+    functionAssociations: [{ eventType: "viewer-request", functionArn: viewerFunction.arn }]
+};
+const orderedCacheBehaviors = apiRoutes.map(route => ({
+    pathPattern: route.Pattern,
+    targetOriginId: `api-${route.Origin}`,
+    viewerProtocolPolicy: "redirect-to-https",
+    allowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"],
+    cachedMethods: ["GET", "HEAD"],
+    compress: true,
+    cachePolicyId: cacheDisabled,
+    originRequestPolicyId: "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+    functionAssociations: [{ eventType: "viewer-request", functionArn: viewerFunction.arn }]
+}));
 const distribution = new aws.cloudfront.Distribution(name("edge"), {
     enabled: true,
     comment: `${appName} application edge`,
     ...(site ? { aliases: site.aliases } : {}),
     defaultRootObject: "index.html",
     origins,
-    defaultCacheBehavior: {
-        targetOriginId: "ui",
-        viewerProtocolPolicy: "redirect-to-https",
-        allowedMethods: ["GET", "HEAD", "OPTIONS"],
-        cachedMethods: ["GET", "HEAD"],
-        compress: true,
-        cachePolicyId: cacheDisabled,
-        functionAssociations: [{ eventType: "viewer-request", functionArn: viewerFunction.arn }]
-    },
-    orderedCacheBehaviors: apiRoutes.map(route => ({
-        pathPattern: route.Pattern,
-        targetOriginId: `api-${route.Origin}`,
-        viewerProtocolPolicy: "redirect-to-https",
-        allowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"],
-        cachedMethods: ["GET", "HEAD"],
-        compress: true,
-        cachePolicyId: cacheDisabled,
-        originRequestPolicyId: "b689b0a8-53d0-40ab-baf2-68738e2966ac",
-        functionAssociations: [{ eventType: "viewer-request", functionArn: viewerFunction.arn }]
-    })),
+    defaultCacheBehavior,
+    orderedCacheBehaviors,
     restrictions: { geoRestriction: { restrictionType: "none" } },
     viewerCertificate: site
         ? { acmCertificateArn: site.certificateArn, sslSupportMethod: "sni-only", minimumProtocolVersion: "TLSv1.2_2021" }
         : { cloudfrontDefaultCertificate: true }
 }, { provider, ignoreChanges: providerDriftPaths });
 
+const customDomainTags = { application: appName, managedBy: "omny-core-aspire", target };
+const custom = customDomains ? addCustomDomainDistribution(name("custom-domains"), {
+    comment: `${appName} custom domains`, origins, defaultCacheBehavior, orderedCacheBehaviors
+}, customDomainTags, provider) : undefined;
+if (custom) publishCustomDomains(name("custom-domains"), customDomainParameter, custom, backendRoles, customDomainTags,
+    region, provider);
+
 new aws.s3.BucketPolicy(name("ui-policy"), {
     bucket: s3Bucket.id,
-    policy: pulumi.all([s3Bucket.arn, distribution.arn]).apply(([bucketArn, distributionArn]) => JSON.stringify({
+    policy: pulumi.all([s3Bucket.arn, distribution.arn, custom?.distribution.arn])
+        .apply(([bucketArn, distributionArn, customArn]) => JSON.stringify({
         Version: "2012-10-17",
         Statement: [{
             Sid: "AllowCloudFrontReadOnly",
@@ -334,7 +350,7 @@ new aws.s3.BucketPolicy(name("ui-policy"), {
             Principal: { Service: "cloudfront.amazonaws.com" },
             Action: ["s3:GetObject"],
             Resource: `${bucketArn}/*`,
-            Condition: { StringEquals: { "AWS:SourceArn": distributionArn } }
+            Condition: { StringEquals: { "AWS:SourceArn": customArn ? [distributionArn, customArn] : distributionArn } }
         }]
     }))
 }, { provider });
@@ -359,6 +375,7 @@ export const entrypoint = site ? pulumi.interpolate`https://${site.domain}` : pu
 export const dnsRecords = site?.connect(distribution.domainName);
 export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.url]));
 export const backendNames = backendResources.map(item => item.function.name);
+export const customDomainTarget = custom?.connections.routingEndpoint;
 export const neonProjectId = neonDatabase?.projectId;
 export const cognitoUserPoolId = cognito?.pool.id;
 export const cognitoClientId = cognito?.client.id;
@@ -373,6 +390,7 @@ function createBackend(backend: DeploymentBackend) {
         assumeRolePolicy: aws.iam.assumeRolePolicyForPrincipal({ Service: "lambda.amazonaws.com" }),
         tags: { application: appName, managedBy: "omny-core-aspire" }
     }, { provider });
+    backendRoles.push(role);
     new aws.iam.RolePolicyAttachment(name(`${safe}-logs`), {
         role: role.name,
         policyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
@@ -410,6 +428,7 @@ function createBackend(backend: DeploymentBackend) {
         })
     };
     if (manifest.PublicDomain) environment.OMNY_PUBLIC_DOMAIN = manifest.PublicDomain;
+    if (customDomains) environment.OMNY_CUSTOM_DOMAINS_PARAMETER = customDomainParameter;
     if (cognito) {
         environment.OMNY_DEFAULT_OIDC_ISSUER = cognito.issuer;
         environment.OMNY_DEFAULT_OIDC_AUDIENCE = cognito.client.id;
