@@ -1,0 +1,63 @@
+@inject HttpClient Http
+
+<div class="omny-payment-return" data-testid="payment-return">
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+        <button type="button" @onclick="FinishAsync">Try again</button>
+    }
+    else if (payment is null)
+    {
+        <p role="status">Finishing your payment…</p>
+    }
+    else
+    {
+        <h2 data-testid="payment-result">@Heading</h2>
+        <p>@payment.Description · @(new Money(payment.Amount, payment.Currency))</p>
+        @if (payment.Issue is not null)
+        {
+            <p role="alert">@payment.Issue</p>
+        }
+        @if (payment.Status is PaymentStatuses.Pending or PaymentStatuses.Capturing)
+        {
+            <button type="button" @onclick="FinishAsync">Check again</button>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>The payment query parameter of the return address.</summary>
+    [Parameter, EditorRequired] public Guid PaymentId { get; set; }
+    /// <summary>Whether the payer came back without approving (the cancelled query parameter).</summary>
+    [Parameter] public bool Cancelled { get; set; }
+    [Parameter] public EventCallback<PaymentView> Finished { get; set; }
+
+    private PaymentView? payment;
+    private string? error;
+
+    private string Heading => payment!.Status switch
+    {
+        PaymentStatuses.Completed => "Payment received",
+        PaymentStatuses.Capturing => "Your payment is being processed",
+        PaymentStatuses.Cancelled => "Payment cancelled",
+        PaymentStatuses.Failed => "Payment not completed",
+        PaymentStatuses.Pending => "Payment not yet approved",
+        _ => "Payment returned"
+    };
+
+    protected override Task OnInitializedAsync() => FinishAsync();
+
+    private async Task FinishAsync()
+    {
+        payment = null;
+        error = null;
+        var client = new PaymentClient(Http);
+        try
+        {
+            payment = Cancelled ? await client.CancelAsync(PaymentId) : await client.CompleteAsync(PaymentId);
+            await Finished.InvokeAsync(payment);
+        }
+        catch (PaymentRequestException exception) { error = exception.Message; }
+        catch (HttpRequestException) { error = "The server could not be reached."; }
+    }
+}

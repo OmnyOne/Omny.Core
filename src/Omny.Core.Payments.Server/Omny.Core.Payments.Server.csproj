@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Omny.Core.Payments/Omny.Core.Payments.csproj" />
+    <ProjectReference Include="../Omny.Core.Sql.Abstractions/Omny.Core.Sql.Abstractions.csproj" />
+    <ProjectReference Include="../Omny.Core.Tenancy/Omny.Core.Tenancy.csproj" />
+    <ProjectReference Include="../Omny.Core.Web.Abstractions/Omny.Core.Web.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

@@ -75,6 +75,7 @@ Use `aspire do <application>-deployment-preview --apphost <path>` to preview, `a
 - [Source integration and CI access](docs/integration.md)
 - [Platform design, contracts, and open decisions](docs/platform.md)
 - [Forms: versioned forms with C# and TypeScript backends and React and Blazor components](docs/forms.md)
+- [Payments: checkouts, PayPal, tenant accounts, Blazor components and the emulator](docs/payments.md)
 - [SQL naming conventions](docs/sql-schema.md)
 - [Shared browser sessions and OpenAPI](docs/auth-and-openapi.md)
 - [Pulumi deployment and artifact setup](docs/deployment.md)
