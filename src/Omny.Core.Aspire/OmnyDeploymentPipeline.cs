@@ -92,6 +92,11 @@ internal static class OmnyDeploymentPipeline
                 "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
             throw new ArgumentException("CognitoDomainPrefix must be a lowercase DNS label of at most 63 characters.", nameof(definition));
 
+        if (definition.PublicDomain is { } publicDomain
+            && (publicDomain.Length > 253 || !System.Text.RegularExpressions.Regex.IsMatch(publicDomain,
+                "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)))
+            throw new ArgumentException("PublicDomain must be a lowercase domain name without a scheme, port, or path.", nameof(definition));
+
         if (definition.EventBackend is { } eventBackend
             && !applications.Any(application => !application.IsFrontend && application.Name == eventBackend))
             throw new ArgumentException($"EventBackend '{eventBackend}' must name a configured backend.", nameof(definition));
@@ -217,7 +222,9 @@ internal static class OmnyDeploymentPipeline
             resource.Definition.IdentityMode.ToString().ToLowerInvariant(), resource.Definition.CognitoDomainPrefix,
             architecture == OmnyDeploymentArchitecture.X64 ? "x86_64" : "arm64", resource.Definition.EventBackend,
             resource.Definition.EmailFrom, resource.Definition.EmailRegion, resource.Definition.AlertEmail,
-            ManifestName(resource.Profile), resource.CacheTable);
+            ManifestName(resource.Profile), resource.Definition.PublicDomain,
+            resource.Definition.Dns.ToString().ToLowerInvariant(), resource.Definition.DisplayName,
+            resource.Definition.SignUp.ToString().ToLowerInvariant(), resource.Definition.LoginTheme, resource.CacheTable);
         var manifestPath = Path.Combine(outputRoot, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
@@ -346,7 +353,8 @@ internal static class OmnyDeploymentPipeline
         int BackendMemoryMb, int BackendTimeoutSeconds, Dictionary<string, string> Environment,
         Dictionary<string, string> EnvironmentReferences, string DatabaseMode, string DatabaseName, string[] DatabaseScripts,
         string IdentityMode, string? CognitoDomainPrefix, string Architecture, string? EventBackend,
-        string? EmailFrom, string? EmailRegion, string? AlertEmail, string Profile, bool CacheTable);
+        string? EmailFrom, string? EmailRegion, string? AlertEmail, string Profile, string? PublicDomain, string Dns,
+        string? DisplayName, string SignUp, OmnyLoginTheme? LoginTheme, bool CacheTable);
 
     private sealed record DeploymentBackend(string Name, string[] Patterns, string ArtifactDirectory);
 

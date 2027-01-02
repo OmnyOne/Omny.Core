@@ -42,6 +42,20 @@ public enum OmnyDeploymentIdentityMode
     None
 }
 
+public enum OmnyDeploymentDns
+{
+    Manual,
+    Cloudflare
+}
+
+public enum OmnyDeploymentSignUp
+{
+    /// <summary>Anyone can create an account.</summary>
+    Open,
+    /// <summary>Only people that the application invites can have one.</summary>
+    Invitation
+}
+
 public enum OmnyDeploymentArchitecture
 {
     /// <summary>ARM64, except on x64 hosts that deploy to a local emulator, which cannot run ARM64 functions.</summary>
@@ -84,6 +98,18 @@ public sealed class AwsEmulatorDefinition
     public bool UseHttpEndpoints { get; init; }
 }
 
+/// <summary>The look of the managed sign-in page. Colors are <c>#rrggbb</c>, and images are SVG files.</summary>
+[AspireDto]
+public sealed class OmnyLoginTheme
+{
+    public string Page { get; init; } = "";
+    public string Button { get; init; } = "";
+    public string ButtonText { get; init; } = "";
+    public string Link { get; init; } = "";
+    public string? LogoPath { get; init; }
+    public string? IconPath { get; init; }
+}
+
 [AspireDto]
 public sealed class OmnyDeploymentDefinition
 {
@@ -94,6 +120,22 @@ public sealed class OmnyDeploymentDefinition
     public OmnyDeploymentDatabaseMode? DatabaseMode { get; init; }
     public OmnyDeploymentIdentityMode IdentityMode { get; init; } = OmnyDeploymentIdentityMode.External;
     public string? CognitoDomainPrefix { get; init; }
+    /// <summary>The name that people see in sign-in emails.</summary>
+    public string? DisplayName { get; init; }
+    /// <summary>Who can create an account in the managed user pool. Google and Apple sign-in follow it too.</summary>
+    public OmnyDeploymentSignUp SignUp { get; init; } = OmnyDeploymentSignUp.Open;
+    /// <summary>When unset, the managed sign-in page keeps its plain look.</summary>
+    public OmnyLoginTheme? LoginTheme { get; init; }
+    /// <summary>
+    /// The application's own domain, such as "app.example.com". It also serves every direct subdomain, so each tenant can
+    /// have one. Leave it empty to use the distribution's address.
+    /// </summary>
+    public string? PublicDomain { get; init; }
+    /// <summary>
+    /// Who creates the records for <see cref="PublicDomain"/>. Cloudflare needs <c>CLOUDFLARE_API_TOKEN</c> and
+    /// <c>CLOUDFLARE_ZONE_ID</c> in the environment that deploys.
+    /// </summary>
+    public OmnyDeploymentDns Dns { get; init; } = OmnyDeploymentDns.Manual;
     public string Region { get; init; } = "ca-central-1";
     public string ApplicationRoot { get; init; } = "";
     public string CoreRoot { get; init; } = "";

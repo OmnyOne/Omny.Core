@@ -64,6 +64,8 @@ Use compiled plugins for behavior and typed database rows for editable settings.
 
 Register one host route per method and template, with a single authentication requirement, then resolve the handler by tenant scope. In C#, use `TenantResolver<ApiHandler>` with `MapTenant`. In TypeScript, pass `scope` to `defineApi`; `createApi` groups registrations for the same method and exact path and rejects conflicting authorization settings. A route without an applicable handler returns 404 after applicable host authentication. Use a stable route with a configured capability ID when an operator needs to change its handler. Gateway and CDN routing continue to send the route to its application's origin. Tenant type and handler selection confer no access privileges.
 
+To change one shared C# route for some tenants without replacing it, wrap the endpoint registrar in `TenantCustomizedEndpoints` and pass it `TenantRouteCustomization` values. Each one names a mapped route, a tenant scope, and a handler that receives the shared behavior as `next`. Every matching scope applies, most specific first. The route keeps its authorization requirement. Call `Verify` after mapping to fail at startup when a customization no longer matches a route.
+
 The sample exposes two read-only endpoints:
 
 - `GET /api/scheduling/rules` returns the effective rule and its scope for the resolved tenant.

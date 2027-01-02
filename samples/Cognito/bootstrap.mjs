@@ -4,6 +4,10 @@ import { dirname } from "node:path";
 const endpoint = required("OMNY_COGNITO_ENDPOINT").replace(/\/$/, "");
 const outputPath = required("OMNY_COGNITO_CONFIG_FILE");
 const callbackUrl = required("OMNY_OIDC_CALLBACK_URL");
+// Tenants on other local hosts, such as http://tenant-two.localhost:5080, sign in through their own callback.
+const callbackUrls = [callbackUrl, ...(process.env.OMNY_OIDC_ADDITIONAL_CALLBACK_URLS ?? "").split(",")
+    .map(url => url.trim()).filter(url => url && url !== callbackUrl)];
+const logoutUrls = callbackUrls.map(url => new URL("/", url).href);
 const region = process.env.AWS_REGION ?? "us-east-1";
 const poolName = process.env.OMNY_COGNITO_POOL_NAME ?? "omny-local";
 const clientName = process.env.OMNY_COGNITO_CLIENT_NAME ?? `${poolName}-browser`;
@@ -34,8 +38,8 @@ if (!client) {
         AllowedOAuthFlowsUserPoolClient: true,
         AllowedOAuthFlows: ["code"],
         AllowedOAuthScopes: ["email", "openid", "profile"],
-        CallbackURLs: [callbackUrl],
-        LogoutURLs: [new URL("/", callbackUrl).href],
+        CallbackURLs: callbackUrls,
+        LogoutURLs: logoutUrls,
         SupportedIdentityProviders: ["COGNITO"]
     });
     client = created.UserPoolClient;
@@ -49,8 +53,8 @@ if (!client) {
         AllowedOAuthFlowsUserPoolClient: true,
         AllowedOAuthFlows: ["code"],
         AllowedOAuthScopes: ["email", "openid", "profile"],
-        CallbackURLs: [callbackUrl],
-        LogoutURLs: [new URL("/", callbackUrl).href],
+        CallbackURLs: callbackUrls,
+        LogoutURLs: logoutUrls,
         SupportedIdentityProviders: ["COGNITO"]
     });
 }

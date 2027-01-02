@@ -1,7 +1,7 @@
 namespace Omny.Core.Email;
 
 public sealed record EmailMessage(string To, string Subject, string TextBody, string? HtmlBody = null,
-    EmailReference? Reference = null);
+    string? ReplyTo = null, EmailReference? Reference = null);
 
 /// <summary>What a message was sent for, so that a later delivery failure can be matched to it.</summary>
 public sealed record EmailReference(string TenantId, string Kind, Guid Id, Guid MemberId);

@@ -5,8 +5,10 @@ import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import { uiCacheControl } from "./cache.ts";
 import { cloudFrontProviderDriftPaths } from "./cloudfront.ts";
-import { addCognitoApplication, generateCognitoDomainPrefix } from "./cognito.ts";
+import { addCognitoApplication, generateCognitoDomainPrefix, socialProviders, type LoginTheme } from "./cognito.ts";
 import { addManagedPostgres } from "./database.ts";
+import { checkCloudflareNames } from "./cloudflare-dns.ts";
+import { addPublicDomain } from "./domain.ts";
 import { addEventDelivery, lambdaLogGroup } from "./events.ts";
 import { lambdaAlarms } from "./monitoring.ts";
 import { addFunctionUrl } from "./function-url.ts";
@@ -38,6 +40,11 @@ type DeploymentManifest = {
     EmailRegion?: string;
     AlertEmail?: string;
     Profile?: "standard" | "minimum-cost";
+    PublicDomain?: string;
+    Dns?: "manual" | "cloudflare";
+    DisplayName?: string;
+    SignUp?: "open" | "invitation";
+    LoginTheme?: LoginTheme;
     CacheTable?: boolean;
 };
 
@@ -133,14 +140,27 @@ const neonDatabase = manifest.DatabaseMode === "neon" ? new NeonDatabase(`${appN
     deleteProjectOnDestroy: true
 }, { protect: config.getBoolean("protectNeonProject") ?? true }) : undefined;
 const managedIdentity = manifest.IdentityMode === "managed";
-const publicDomain = config.get("publicDomain") ?? `${appName}.invalid`;
+const dnsZone = target === "aws" && manifest.PublicDomain && manifest.Dns === "cloudflare"
+    ? { apiToken: required("CLOUDFLARE_API_TOKEN"), zoneId: required("CLOUDFLARE_ZONE_ID") }
+    : undefined;
+// Stop here, before any change, if the domain is used for something else.
+if (dnsZone) await checkCloudflareNames(dnsZone.apiToken, dnsZone.zoneId, [manifest.PublicDomain!, `*.${manifest.PublicDomain}`]);
+// Emulators have no public DNS, so only the backend learns the domain there.
+const site = target === "aws" && manifest.PublicDomain
+    ? addPublicDomain(manifest.PublicDomain, `${appName}-domain`, { application: appName, managedBy: "omny-core-aspire", target }, region, provider, dnsZone)
+    : undefined;
+// Sign-in moves to the domain only once its certificate is issued, so a missing DNS record cannot break a running site.
+const publicDomain: pulumi.Input<string> = site?.domain ?? config.get("publicDomain") ?? `${appName}.invalid`;
 const configuredCognitoPrefix = manifest.CognitoDomainPrefix ?? config.get("cognitoDomainPrefix");
 const generatedCognitoPrefix = managedIdentity && !configuredCognitoPrefix
     ? aws.getCallerIdentityOutput({}, { provider }).accountId.apply(accountId =>
         generateCognitoDomainPrefix(appName, stackName, accountId))
     : undefined;
 const cognito = managedIdentity
-    ? addCognitoApplication(publicDomain, configuredCognitoPrefix ?? generatedCognitoPrefix!, stackName, appName, provider)
+    ? addCognitoApplication(publicDomain, configuredCognitoPrefix ?? generatedCognitoPrefix!, stackName, appName, provider, {
+        displayName: manifest.DisplayName, signUp: manifest.SignUp, emailFrom: manifest.EmailFrom, emailRegion: manifest.EmailRegion,
+        theme: manifest.LoginTheme, social: socialProviders(process.env)
+    })
     : undefined;
 const bootstrapToken = managedIdentity ? config.getSecret("bootstrapToken") : undefined;
 
@@ -271,6 +291,7 @@ const cacheDisabled = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
 const distribution = new aws.cloudfront.Distribution(name("edge"), {
     enabled: true,
     comment: `${appName} application edge`,
+    ...(site ? { aliases: site.aliases } : {}),
     defaultRootObject: "index.html",
     origins,
     defaultCacheBehavior: {
@@ -294,7 +315,9 @@ const distribution = new aws.cloudfront.Distribution(name("edge"), {
         functionAssociations: [{ eventType: "viewer-request", functionArn: viewerFunction.arn }]
     })),
     restrictions: { geoRestriction: { restrictionType: "none" } },
-    viewerCertificate: { cloudfrontDefaultCertificate: true }
+    viewerCertificate: site
+        ? { acmCertificateArn: site.certificateArn, sslSupportMethod: "sni-only", minimumProtocolVersion: "TLSv1.2_2021" }
+        : { cloudfrontDefaultCertificate: true }
 }, { provider, ignoreChanges: providerDriftPaths });
 
 new aws.s3.BucketPolicy(name("ui-policy"), {
@@ -327,7 +350,9 @@ export const applicationName = appName;
 export const deploymentTarget = target;
 export const deploymentRegion = region;
 export const uiBucketName = s3Bucket.bucket;
-export const entrypoint = pulumi.interpolate`https://${distribution.domainName}`;
+export const entrypoint = site ? pulumi.interpolate`https://${site.domain}` : pulumi.interpolate`https://${distribution.domainName}`;
+/** The records that the domain's DNS provider needs, without a proxy in front of them. */
+export const dnsRecords = site?.connect(distribution.domainName);
 export const apiOriginsOutput = Object.fromEntries(backendResources.map(item => [item.name, item.url]));
 export const backendNames = backendResources.map(item => item.function.name);
 export const neonProjectId = neonDatabase?.projectId;
@@ -380,13 +405,16 @@ function createBackend(backend: DeploymentBackend) {
             AWS_ENDPOINT_URL_DYNAMODB: "http://aws-local:4566"
         })
     };
+    if (manifest.PublicDomain) environment.OMNY_PUBLIC_DOMAIN = manifest.PublicDomain;
     if (cognito) {
         environment.OMNY_DEFAULT_OIDC_ISSUER = cognito.issuer;
         environment.OMNY_DEFAULT_OIDC_AUDIENCE = cognito.client.id;
         environment.OMNY_OIDC_CLIENT_ID = cognito.client.id;
-        environment.OMNY_OIDC_CALLBACK_URL = `https://${publicDomain}/auth/oidc/callback`;
+        environment.OMNY_OIDC_CALLBACK_URL = pulumi.interpolate`https://${publicDomain}/auth/oidc/callback`;
         environment.OMNY_OIDC_LOGIN_URL = cognito.loginUrl;
-        environment.OMNY_OIDC_LOGOUT_URL = `https://${publicDomain}/`;
+        environment.OMNY_OIDC_LOGOUT_URL = pulumi.interpolate`https://${publicDomain}/auth/oidc/signed-out`;
+        // The application adds invited people to this pool. They sign in with a code, so email has to work.
+        if (manifest.EmailFrom) environment.OMNY_USER_POOL_ID = cognito.pool.id;
         if (bootstrapToken) environment.OMNY_INITIAL_TENANT_BOOTSTRAP_TOKEN = bootstrapToken;
     }
     if (managedDatabase) {
@@ -419,12 +447,17 @@ function createBackend(backend: DeploymentBackend) {
     const layers = collectorLayer ? [collectorLayer] : [];
     const emailPolicy = manifest.EmailFrom && target === "aws" ? sendEmailPolicy(manifest.EmailFrom) : undefined;
     if (emailPolicy) new aws.iam.RolePolicy(name(`${safe}-email`), { role: role.id, policy: emailPolicy }, { provider });
+    const accountsPolicy = cognito && manifest.EmailFrom ? pulumi.jsonStringify({ Version: "2012-10-17", Statement: [{
+        Effect: "Allow", Action: "cognito-idp:AdminCreateUser", Resource: cognito.pool.arn
+    }] }) : undefined;
+    if (accountsPolicy) new aws.iam.RolePolicy(name(`${safe}-accounts`), { role: role.id, policy: accountsPolicy }, { provider });
     const logs = target === "aws" ? lambdaLogGroup(safe, `${appName}-`, { provider }) : undefined;
     // The event functions reuse this backend's archive and settings. OMNY_EVENT_CONSUMER selects their role.
     const events = manifest.EventBackend === backend.Name ? addEventDelivery({
         apiRole: role, artifact: code, variables: environment, layers, architecture, memoryMb: 512,
         vpcConfig: managedDatabase?.vpcConfig, namePrefix: `${appName}-`, tags, provider,
-        handlerPolicies: { ...(emailPolicy ? { email: emailPolicy } : {}), ...(cachePolicy ? { cache: cachePolicy } : {}) },
+        handlerPolicies: { ...(emailPolicy ? { email: emailPolicy } : {}), ...(accountsPolicy ? { accounts: accountsPolicy } : {}),
+            ...(cachePolicy ? { cache: cachePolicy } : {}) },
         operations: target === "aws",
         alarmActions, detailedAlarms: !minimumCost
     }) : undefined;
