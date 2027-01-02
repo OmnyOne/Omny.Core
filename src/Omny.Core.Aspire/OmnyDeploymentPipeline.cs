@@ -112,110 +112,194 @@ internal static class OmnyDeploymentPipeline
         var destroyPreviewStep = $"{applicationName}-deployment-destroy-preview";
         var destroyStep = $"{applicationName}-deployment-destroy";
 
-        return builder.AddResource(resource)
-            .WithPipelineStepFactory(publishStep, context => PublishAsync(context, resource),
-                requiredBy: [WellKnownPipelineSteps.Publish],
+        // Aspire runs steps that don't depend on each other at the same time, so each slow task is its own step.
+        var frontendStep = $"{applicationName}-publish-frontend";
+        var buildImageStep = $"{applicationName}-pull-build-image";
+        var toolsStep = $"{applicationName}-deployment-tools";
+        var deployment = builder.AddResource(resource)
+            .WithPipelineStepFactory(frontendStep, context => PublishFrontendAsync(context, resource),
+                description: "Publish the frontend.")
+            .WithPipelineStepFactory(buildImageStep, context => PullBuildImageAsync(context, resource),
+                description: "Download the Native AOT build image.")
+            .WithPipelineStepFactory(toolsStep, context => InstallToolsAsync(context, resource),
+                description: "Install the pinned infrastructure tool dependencies.");
+        var backendSteps = new List<string>();
+        foreach (var application in applications.Where(application => !application.IsFrontend))
+        {
+            var backendStep = $"{applicationName}-publish-backend-{application.Name}";
+            var restoreStep = $"{applicationName}-restore-backend-{application.Name}";
+            backendSteps.Add(backendStep);
+            deployment.WithPipelineStepFactory(restoreStep, context => RestoreBackendAsync(context, resource, application),
+                description: $"Restore the '{application.Name}' backend, where the host restores before it compiles.");
+            deployment.WithPipelineStepFactory(backendStep, context => PublishBackendAsync(context, resource, application),
+                dependsOn: [buildImageStep, restoreStep],
+                description: $"Build the '{application.Name}' backend.");
+        }
+
+        return deployment
+            .WithPipelineStepFactory(publishStep, context => WriteManifestAsync(context, resource),
+                dependsOn: [frontendStep, .. backendSteps], requiredBy: [WellKnownPipelineSteps.Publish],
                 description: "Build deployment artifacts for the configured application.")
             .WithPipelineStepFactory(previewStep, context => PulumiAsync(context, resource, "preview"),
-                dependsOn: [publishStep],
+                dependsOn: [publishStep, toolsStep],
                 description: "Preview resources in the configured deployment target.")
             .WithPipelineStepFactory(deployStep, context => PulumiAsync(context, resource, "up"),
-                dependsOn: [publishStep], requiredBy: [WellKnownPipelineSteps.Deploy],
+                dependsOn: [publishStep, toolsStep], requiredBy: [WellKnownPipelineSteps.Deploy],
                 description: "Deploy the application to the configured target.")
             .WithPipelineStepFactory(destroyPreviewStep, context => PulumiAsync(context, resource, "destroy-preview"),
+                dependsOn: [toolsStep],
                 description: "Show exactly which application resources a destroy would remove.")
             .WithPipelineStepFactory(destroyStep, context => PulumiAsync(context, resource, "destroy"),
                 dependsOn: [destroyPreviewStep],
                 description: "Delete only the resources owned by the configured deployment stack.");
     }
 
-    private static async Task PublishAsync(PipelineStepContext context, OmnyDeploymentResource resource)
+    private sealed record DeploymentPaths(string ApplicationRoot, string CoreRoot, string Output)
     {
-        var frontends = resource.Applications.Where(application => application.IsFrontend).ToArray();
-        var backends = resource.Applications.Where(application => !application.IsFrontend).ToArray();
-        if (frontends.Length != 1)
-            throw new InvalidOperationException("Deployment requires exactly one frontend application.");
-        if (backends.Length == 0 || backends.Any(application => application.Runtime != OmnyApplicationRuntime.Dotnet))
-            throw new InvalidOperationException("Deployment currently requires one or more C# backend applications.");
+        public string Ui => Path.Combine(Output, "ui");
+        public string Backend(string name) => Path.Combine(Output, "backends", name);
 
+        // Applications share referenced projects. Separate intermediate directories let them build at the same time.
+        public string Intermediate(string name) => Path.Combine(Output, "build", name);
+    }
+
+    private static DeploymentPaths ResolvePaths(OmnyDeploymentResource resource)
+    {
         var applicationRoot = ResolveRoot(resource.Definition.ApplicationRoot, resource.AppHostDirectory,
             Path.GetFullPath(Path.Combine(resource.AppHostDirectory, "../..")));
         var coreRoot = ResolveRoot(resource.Definition.CoreRoot, resource.AppHostDirectory,
             Environment.GetEnvironmentVariable("OMNY_CORE_ROOT") ??
             Path.GetFullPath(Path.Combine(resource.AppHostDirectory, "../../vendor/omny-core")));
-        if (!Directory.Exists(coreRoot))
-            throw new DirectoryNotFoundException($"The Omny.Core source checkout was not found at '{coreRoot}'.");
+        return new(applicationRoot, coreRoot,
+            Path.Combine(applicationRoot, "artifacts", resource.ApplicationName, "deployment"));
+    }
 
-        var outputRoot = Path.Combine(applicationRoot, "artifacts", resource.ApplicationName, "deployment");
-        var uiDirectory = Path.Combine(outputRoot, "ui");
-        var apiArtifacts = Path.Combine(outputRoot, "backends");
-        Directory.CreateDirectory(outputRoot);
-        Directory.CreateDirectory(apiArtifacts);
-        if (Directory.Exists(uiDirectory)) Directory.Delete(uiDirectory, recursive: true);
+    /// <summary>Rejects an unsupported configuration before any step spends time building.</summary>
+    private static DeploymentPaths ValidatePublish(OmnyDeploymentResource resource)
+    {
+        var backends = resource.Applications.Where(application => !application.IsFrontend).ToArray();
+        if (resource.Applications.Count(application => application.IsFrontend) != 1)
+            throw new InvalidOperationException("Deployment requires exactly one frontend application.");
+        if (backends.Length == 0 || backends.Any(application => application.Runtime != OmnyApplicationRuntime.Dotnet))
+            throw new InvalidOperationException("Deployment currently requires one or more C# backend applications.");
+        var paths = ResolvePaths(resource);
+        if (!Directory.Exists(paths.CoreRoot))
+            throw new DirectoryNotFoundException($"The Omny.Core source checkout was not found at '{paths.CoreRoot}'.");
+        return paths;
+    }
 
-        var ui = frontends[0];
+    private static async Task PublishFrontendAsync(PipelineStepContext context, OmnyDeploymentResource resource)
+    {
+        var paths = ValidatePublish(resource);
+        var ui = resource.Applications.Single(application => application.IsFrontend);
         if (ui.Runtime != OmnyApplicationRuntime.Dotnet || !ui.ProjectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The frontend must be a publishable C# static-web project.");
         var uiProject = ResolveProject(ui.ProjectPath, resource.AppHostDirectory);
-        var uiPublish = Path.Combine(outputRoot, "ui-publish");
+        var uiPublish = Path.Combine(paths.Output, "ui-publish");
+        Directory.CreateDirectory(paths.Output);
+        if (Directory.Exists(paths.Ui)) Directory.Delete(paths.Ui, recursive: true);
         // Publish adds to this directory, so files from earlier builds would be uploaded again.
         if (Directory.Exists(uiPublish)) Directory.Delete(uiPublish, recursive: true);
-        await RunAsync(context, "dotnet", ["publish", uiProject, "--configuration", "Release", "--output", uiPublish],
-            applicationRoot, null, $"Publish frontend '{ui.Name}'.");
+        await RunAsync(context, "dotnet", ["publish", uiProject, "--configuration", "Release", "--output", uiPublish,
+            "--artifacts-path", paths.Intermediate(ui.Name)], paths.ApplicationRoot, null, $"Publish frontend '{ui.Name}'.");
         var publishedUi = Path.Combine(uiPublish, "wwwroot");
         if (!Directory.Exists(publishedUi))
             throw new DirectoryNotFoundException($"The published frontend did not contain a wwwroot directory: {uiPublish}");
-        CopyDirectory(publishedUi, uiDirectory);
+        CopyDirectory(publishedUi, paths.Ui);
+    }
 
-        var architecture = NativeBuild.ResolveArchitecture(resource.Definition.Architecture, resource.Definition.Target,
+    private static OmnyDeploymentArchitecture ResolveArchitecture(OmnyDeploymentResource resource) =>
+        NativeBuild.ResolveArchitecture(resource.Definition.Architecture, resource.Definition.Target,
             NativeBuildHost.Current());
-        var backendOutputs = new List<DeploymentBackend>();
-        var migrationFiles = resource.DatabaseMode != OmnyDeploymentDatabaseMode.None
-            && resource.Postgres is { } postgres
+
+    private static async Task PullBuildImageAsync(PipelineStepContext context, OmnyDeploymentResource resource)
+    {
+        var paths = ValidatePublish(resource);
+        var architecture = ResolveArchitecture(resource);
+        var host = NativeBuildHost.Current();
+        var find = NativeBuild.FindImageCommand(architecture, host);
+        var found = await RunAsync(context, find.FileName, find.Arguments, paths.ApplicationRoot, find.Environment,
+            find.Description);
+        if (!string.IsNullOrWhiteSpace(found)) return;
+        var pull = NativeBuild.PullCommand(architecture, host);
+        await RunAsync(context, pull.FileName, pull.Arguments, paths.ApplicationRoot, pull.Environment, pull.Description);
+    }
+
+    private static string[] DeploymentMigrations(OmnyDeploymentResource resource) =>
+        resource.DatabaseMode != OmnyDeploymentDatabaseMode.None && resource.Postgres is { } postgres
             ? ResolveMigrationFiles(postgres, resource.AppHostDirectory)
             : [];
-        foreach (var backend in backends)
-        {
-            if (!backend.ProjectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"Backend '{backend.Name}' must reference a C# project file.");
-            var project = ResolveProject(backend.ProjectPath, resource.AppHostDirectory);
-            var output = Path.Combine(apiArtifacts, backend.Name);
-            if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
-            Directory.CreateDirectory(output);
-            if (migrationFiles.Length > 0)
-            {
-                var migrationDirectory = Path.Combine(output, "migrations");
-                Directory.CreateDirectory(migrationDirectory);
-                foreach (var migration in migrationFiles)
-                    File.Copy(migration, Path.Combine(migrationDirectory, Path.GetFileName(migration)), overwrite: true);
-            }
-            foreach (var command in NativeBuild.Commands(project, output, applicationRoot, coreRoot, architecture,
-                         resource.Definition.InvariantGlobalization, NativeBuildHost.Current()))
-                await RunAsync(context, command.FileName, command.Arguments, applicationRoot, command.Environment,
-                    $"{command.Description} '{backend.Name}'.");
-            var executable = Directory.EnumerateFiles(output, "*", SearchOption.TopDirectoryOnly)
-                .FirstOrDefault(path => Path.GetFileName(path).Equals(
-                    Path.GetFileNameWithoutExtension(project), StringComparison.OrdinalIgnoreCase));
-            if (executable is null)
-                throw new FileNotFoundException($"Native AOT publish did not produce the backend executable for '{backend.Name}'.");
-            var bootstrap = Path.Combine(output, "bootstrap");
-            File.Move(executable, bootstrap, overwrite: true);
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(bootstrap, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-                    | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-            // Symbols can be larger than the executable, and the function never reads them.
-            foreach (var symbols in Directory.EnumerateFiles(output).Where(path => Path.GetExtension(path) is ".dbg" or ".pdb"))
-                File.Delete(symbols);
-            File.Copy(Path.Combine(coreRoot, "deploy", "collector.yaml"),
-                Path.Combine(output, "collector.yaml"), overwrite: true);
-            backendOutputs.Add(new DeploymentBackend(backend.Name, backend.Patterns, output));
-        }
 
+    private static string ResolveBackendProject(OmnyDeploymentResource resource, OmnyApplicationDefinition backend) =>
+        backend.ProjectPath.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+            ? ResolveProject(backend.ProjectPath, resource.AppHostDirectory)
+            : throw new InvalidOperationException($"Backend '{backend.Name}' must reference a C# project file.");
+
+    private static NativeBuildCommand[] BackendCommands(OmnyDeploymentResource resource, DeploymentPaths paths,
+        OmnyApplicationDefinition backend) => NativeBuild.Commands(ResolveBackendProject(resource, backend),
+            paths.Backend(backend.Name), paths.Intermediate(backend.Name), paths.ApplicationRoot, paths.CoreRoot,
+            ResolveArchitecture(resource), resource.Definition.InvariantGlobalization, NativeBuildHost.Current()).ToArray();
+
+    private static async Task RunBuildAsync(PipelineStepContext context, DeploymentPaths paths,
+        OmnyApplicationDefinition backend, NativeBuildCommand command) =>
+        await RunAsync(context, command.FileName, command.Arguments, paths.ApplicationRoot, command.Environment,
+            $"{command.Description} '{backend.Name}'.");
+
+    // Restoring needs no build image, so it runs while the image downloads. The last command compiles.
+    private static async Task RestoreBackendAsync(PipelineStepContext context, OmnyDeploymentResource resource,
+        OmnyApplicationDefinition backend)
+    {
+        var paths = ValidatePublish(resource);
+        foreach (var command in BackendCommands(resource, paths, backend)[..^1])
+            await RunBuildAsync(context, paths, backend, command);
+    }
+
+    private static async Task PublishBackendAsync(PipelineStepContext context, OmnyDeploymentResource resource,
+        OmnyApplicationDefinition backend)
+    {
+        var paths = ValidatePublish(resource);
+        var project = ResolveBackendProject(resource, backend);
+        var migrationFiles = DeploymentMigrations(resource);
+        var output = paths.Backend(backend.Name);
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        Directory.CreateDirectory(output);
+        if (migrationFiles.Length > 0)
+        {
+            var migrationDirectory = Path.Combine(output, "migrations");
+            Directory.CreateDirectory(migrationDirectory);
+            foreach (var migration in migrationFiles)
+                File.Copy(migration, Path.Combine(migrationDirectory, Path.GetFileName(migration)), overwrite: true);
+        }
+        await RunBuildAsync(context, paths, backend, BackendCommands(resource, paths, backend)[^1]);
+        var executable = Directory.EnumerateFiles(output, "*", SearchOption.TopDirectoryOnly)
+            .FirstOrDefault(path => Path.GetFileName(path).Equals(
+                Path.GetFileNameWithoutExtension(project), StringComparison.OrdinalIgnoreCase));
+        if (executable is null)
+            throw new FileNotFoundException($"Native AOT publish did not produce the backend executable for '{backend.Name}'.");
+        var bootstrap = Path.Combine(output, "bootstrap");
+        File.Move(executable, bootstrap, overwrite: true);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(bootstrap, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        // Symbols can be larger than the executable, and the function never reads them.
+        foreach (var symbols in Directory.EnumerateFiles(output).Where(path => Path.GetExtension(path) is ".dbg" or ".pdb"))
+            File.Delete(symbols);
+        File.Copy(Path.Combine(paths.CoreRoot, "deploy", "collector.yaml"),
+            Path.Combine(output, "collector.yaml"), overwrite: true);
+    }
+
+    private static async Task WriteManifestAsync(PipelineStepContext context, OmnyDeploymentResource resource)
+    {
+        var paths = ValidatePublish(resource);
+        var architecture = ResolveArchitecture(resource);
+        var migrationFiles = DeploymentMigrations(resource);
+        var backendOutputs = resource.Applications.Where(application => !application.IsFrontend)
+            .Select(backend => new DeploymentBackend(backend.Name, backend.Patterns, paths.Backend(backend.Name))).ToArray();
         var routes = resource.Applications.SelectMany(application => application.Patterns.Select(pattern =>
             new DeploymentRoute(application.Name, pattern, application.IsFrontend))).ToArray();
         var manifest = new DeploymentManifest(resource.ApplicationName, resource.Definition.Region,
             resource.Definition.Target.ToString().ToLowerInvariant(), resource.TraceSamplingRate,
-            uiDirectory, backendOutputs.ToArray(), routes, resource.Definition.BackendMemoryMb,
+            paths.Ui, backendOutputs, routes, resource.Definition.BackendMemoryMb,
             resource.Definition.BackendTimeoutSeconds, resource.Definition.Environment,
             resource.Definition.EnvironmentReferences, resource.DatabaseMode.ToString().ToLowerInvariant(),
             resource.Postgres?.DbName ?? "app", migrationFiles.Select(Path.GetFileName).ToArray()!,
@@ -225,23 +309,20 @@ internal static class OmnyDeploymentPipeline
             ManifestName(resource.Profile), resource.Definition.PublicDomain,
             resource.Definition.Dns.ToString().ToLowerInvariant(), resource.Definition.DisplayName,
             resource.Definition.SignUp.ToString().ToLowerInvariant(), resource.Definition.LoginTheme, resource.CacheTable);
-        var manifestPath = Path.Combine(outputRoot, "manifest.json");
+        var manifestPath = Path.Combine(paths.Output, "manifest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest,
             new JsonSerializerOptions { WriteIndented = true }), context.CancellationToken);
         await using var task = await context.ReportingStep.CreateTaskAsync(
-            $"Prepared {backendOutputs.Count} {architecture} backend(s) and one UI", context.CancellationToken);
+            $"Prepared {backendOutputs.Length} {architecture} backend(s) and one UI", context.CancellationToken);
         await task.SucceedAsync($"Deployment manifest: {manifestPath}", context.CancellationToken);
     }
 
     private static async Task PulumiAsync(PipelineStepContext context, OmnyDeploymentResource resource, string operation)
     {
-        var applicationRoot = ResolveRoot(resource.Definition.ApplicationRoot, resource.AppHostDirectory,
-            Path.GetFullPath(Path.Combine(resource.AppHostDirectory, "../..")));
-        var coreRoot = ResolveRoot(resource.Definition.CoreRoot, resource.AppHostDirectory,
-            Environment.GetEnvironmentVariable("OMNY_CORE_ROOT") ??
-            Path.GetFullPath(Path.Combine(resource.AppHostDirectory, "../../vendor/omny-core")));
-        var deployRoot = Path.Combine(coreRoot, "deploy");
-        var manifestPath = Path.Combine(applicationRoot, "artifacts", resource.ApplicationName, "deployment", "manifest.json");
+        var paths = ResolvePaths(resource);
+        var applicationRoot = paths.ApplicationRoot;
+        var deployRoot = Path.Combine(paths.CoreRoot, "deploy");
+        var manifestPath = Path.Combine(paths.Output, "manifest.json");
         if (!File.Exists(manifestPath) && operation is not ("destroy" or "destroy-preview"))
             throw new FileNotFoundException("Deployment artifacts are missing. Run the Aspire publish step first.", manifestPath);
         var stack = resource.Definition.StackName ??
@@ -282,11 +363,13 @@ internal static class OmnyDeploymentPipeline
                 resource.ApplicationName, StringComparison.Ordinal))
             throw new InvalidOperationException($"Set OMNY_DESTROY_CONFIRM={resource.ApplicationName} to delete this deployment stack.");
 
-        await RunAsync(context, "npm", ["ci"], deployRoot, environment,
-            "Install the pinned infrastructure tool dependencies.");
         await RunAsync(context, "node", ["run.mjs", operation], deployRoot, environment,
             $"Pulumi {operation} for stack '{stack}'.");
     }
+
+    private static Task InstallToolsAsync(PipelineStepContext context, OmnyDeploymentResource resource) =>
+        RunAsync(context, "npm", ["ci"], Path.Combine(ResolvePaths(resource).CoreRoot, "deploy"), null,
+            "Install the pinned infrastructure tool dependencies.");
 
     private static string ResolveProject(string path, string appHostDirectory) =>
         Path.GetFullPath(path, appHostDirectory);
@@ -311,7 +394,7 @@ internal static class OmnyDeploymentPipeline
     private static string ResolveRoot(string configured, string baseDirectory, string fallback) =>
         string.IsNullOrWhiteSpace(configured) ? Path.GetFullPath(fallback) : Path.GetFullPath(configured, baseDirectory);
 
-    private static async Task RunAsync(PipelineStepContext context, string command, IEnumerable<string> arguments,
+    private static async Task<string> RunAsync(PipelineStepContext context, string command, IEnumerable<string> arguments,
         string workingDirectory, IReadOnlyDictionary<string, string?>? environment, string taskName)
     {
         await using var task = await context.ReportingStep.CreateTaskAsync(taskName, context.CancellationToken);
@@ -337,6 +420,7 @@ internal static class OmnyDeploymentPipeline
         if (process.ExitCode != 0)
             throw new InvalidOperationException($"'{command}' exited with code {process.ExitCode} while it tried to {taskName}.");
         await task.SucceedAsync("Completed.", context.CancellationToken);
+        return output;
     }
 
     private static void CopyDirectory(string source, string destination)
